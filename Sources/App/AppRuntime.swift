@@ -15,12 +15,29 @@ final class AppRuntime {
     private var settingsWindow: SettingsWindowController?
     private lazy var voicePanel = VoicePanel(voice: voice)
     private var observers: [NSObjectProtocol] = []
+    private var pointerMonitors: [Any] = []
 
     func start() {
         do { try AppPaths.prepare() }
         catch { showError(error) }
         voice.insertText = { [weak self] text in await self?.activeController?.insertVoice(text) ?? false }
         voice.didChange = { [weak self] in self?.updateVoicePanel() }
+        let pointerEvents: NSEvent.EventTypeMask = [
+            .leftMouseDown, .rightMouseDown, .otherMouseDown,
+            .leftMouseDragged, .rightMouseDragged, .otherMouseDragged, .scrollWheel
+        ]
+        let cancelShift = { [weak self] in
+            MainActor.assumeIsolated { self?.activeController?.cancelShiftShortcut() }
+        }
+        if let monitor = NSEvent.addGlobalMonitorForEvents(matching: pointerEvents, handler: { _ in cancelShift() }) {
+            pointerMonitors.append(monitor)
+        }
+        if let monitor = NSEvent.addLocalMonitorForEvents(matching: pointerEvents, handler: { event in
+            cancelShift()
+            return event
+        }) {
+            pointerMonitors.append(monitor)
+        }
         observers.append(DistributedNotificationCenter.default().addObserver(forName: Notification.Name(kTISNotifySelectedKeyboardInputSourceChanged as String), object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
@@ -55,7 +72,13 @@ final class AppRuntime {
         settingsWindow?.showWindow(nil); settingsWindow?.window?.makeKeyAndOrderFront(nil)
     }
     private func updateVoicePanel() { voicePanel.refreshStatus() }
-    func shutdown() { if voice.busy { voice.cancel() }; activeController?.deactivateServer(nil); engine.shutdown() }
+    func shutdown() {
+        pointerMonitors.forEach(NSEvent.removeMonitor)
+        pointerMonitors.removeAll()
+        if voice.busy { voice.cancel() }
+        activeController?.deactivateServer(nil)
+        engine.shutdown()
+    }
     func showError(_ error: Error) {
         let alert = NSAlert(); alert.messageText = "VoiceText"; alert.informativeText = error.localizedDescription; alert.runModal()
     }

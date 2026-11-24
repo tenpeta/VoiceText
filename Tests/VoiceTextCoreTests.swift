@@ -45,6 +45,21 @@ final class VoiceTextCoreTests: XCTestCase {
         XCTAssertNil(tracker.releasedKey(for: try event(62, 0)))
     }
 
+    func testShiftDoesNotSwitchLanguageWhenUsedWithMouse() throws {
+        let down = try XCTUnwrap(NSEvent.keyEvent(with: .flagsChanged, location: .zero,
+            modifierFlags: .shift, timestamp: 0, windowNumber: 0,
+            context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: 56))
+        let up = try XCTUnwrap(NSEvent.keyEvent(with: .flagsChanged, location: .zero,
+            modifierFlags: [], timestamp: 1, windowNumber: 0,
+            context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: 56))
+        var tracker = SingleKeyShortcutTracker()
+        XCTAssertNil(tracker.releasedKey(for: down))
+        tracker.cancelShift()
+        XCTAssertNil(tracker.releasedKey(for: up))
+        XCTAssertNil(tracker.releasedKey(for: down))
+        XCTAssertEqual(tracker.releasedKey(for: up), 56)
+    }
+
     func testEmptyTranscriptIsNoSpeechWhileMalformedResponseRemainsAnError() throws {
         let responses = [
             (ASRRequests.chatTranscript, #"{"choices":[{"message":{"content":"  "}}]}"#)

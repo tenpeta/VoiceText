@@ -6,6 +6,10 @@ struct SingleKeyShortcutTracker {
 
     mutating func reset() { pending = nil }
 
+    mutating func cancelShift() {
+        if pending == 56 || pending == 60 { reset() }
+    }
+
     mutating func releasedKey(for event: NSEvent) -> UInt16? {
         guard event.type == .flagsChanged else { reset(); return nil }
         guard let mask = Self.modifierMask(for: event.keyCode) else { reset(); return nil }

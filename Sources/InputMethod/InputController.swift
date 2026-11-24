@@ -37,6 +37,7 @@ final class InputController: IMKInputController {
         session?.close(); session = nil
     }
     override func inputControllerWillClose() { deactivateServer(nil) }
+    func cancelShiftShortcut() { shortcutTracker.cancelShift() }
     override func hidePalettes() { AppRuntime.shared.candidates.hide(for: self) }
     override func recognizedEvents(_ sender: Any!) -> Int { Int(NSEvent.EventTypeMask([.keyDown, .flagsChanged]).rawValue) }
     override func handle(_ event: NSEvent!, client sender: Any!) -> Bool {
