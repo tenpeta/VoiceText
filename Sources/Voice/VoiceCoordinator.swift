@@ -11,6 +11,7 @@ actor VoiceAudioSink {
     private var doubao: DoubaoSession?
     private var tencent: TencentSession?
     private var qwen: QwenSession?
+    private var xunfei: XunfeiSession?
     private var samples = 0
 
     init(settings: SettingsValue, configuration: ServiceConfiguration, key: String) {
@@ -18,7 +19,7 @@ actor VoiceAudioSink {
         hotwords = SpeechHotwords(settings.speechHotwords ?? "", provider: settings.provider).words
     }
 
-    func start() async throws {
+    func start(testingConnection: Bool = false) async throws {
         switch settings.provider {
         case .doubao:
             let appID = settings.doubaoLegacyAuth == true ? (settings.doubaoAppID ?? "") : nil
@@ -33,13 +34,21 @@ actor VoiceAudioSink {
             let session = try TencentSession(configuration: configuration, appID: settings.tencentAppID ?? "",
                                              secretID: settings.tencentSecretID ?? "", secretKey: key, hotwords: hotwords)
             tencent = session; try await session.start()
+        case .xunfei:
+            let credentials = try JSONDecoder().decode(XunfeiCredentials.self, from: Data(key.utf8))
+            let session = try XunfeiSession(configuration: configuration, appID: settings.xunfeiAppID ?? "",
+                                            credentials: credentials, hotwords: hotwords)
+            xunfei = session
+            try await session.start(testingConnection: testingConnection)
         }
     }
-    func append(_ pcm: Data) async throws {
+    func append(_ pcm: Data) async throws -> Bool {
         samples += pcm.count / 2
+        if let xunfei { return try await xunfei.append(pcm) }
         if let doubao { try await doubao.append(pcm) }
         else if let tencent { try await tencent.append(pcm) }
         else { try await qwen?.append(pcm) }
+        return true
     }
     func finish() async throws -> ASRResult {
         let interval = Performance.voice.beginInterval("FinalASR")
@@ -48,12 +57,14 @@ actor VoiceAudioSink {
         if let doubao { return try await doubao.finish() }
         if let tencent { return try await tencent.finish() }
         if let qwen { return try await qwen.finish() }
+        if let xunfei { return try await xunfei.finish() }
         throw CancellationError()
     }
     func cancel() async {
         await doubao?.cancel(); doubao = nil
         await tencent?.cancel(); tencent = nil
         await qwen?.cancel(); qwen = nil
+        await xunfei?.cancel(); xunfei = nil
     }
 }
 
@@ -120,12 +131,19 @@ final class VoiceCoordinator: ObservableObject {
                             try await Task.sleep(for: .seconds(1))
                             guard self.generation == id, self.phase == .recording else { return }
                             self.seconds += 1; self.didChange?()
-                            if self.seconds >= 180 { self.stop(); return }
+                            if self.seconds >= configuration.provider.maxRecordingSeconds { self.stop(); return }
                         }
                     } catch {}
                 }
                 let pump = Task {
-                    for try await packet in audio { try Task.checkCancellation(); try await sink.append(packet) }
+                    for try await packet in audio {
+                        try Task.checkCancellation()
+                        let shouldContinue = try await sink.append(packet)
+                        if !shouldContinue {
+                            await self.beginStopping()?.stop()
+                            break
+                        }
+                    }
                     try Task.checkCancellation()
                     return try await sink.finish()
                 }
@@ -193,11 +211,14 @@ final class VoiceCoordinator: ObservableObject {
         }
     }
     func stop() {
-        guard phase == .recording else { return }
+        guard let capture = beginStopping() else { return }
+        Task { await capture.stop() }
+    }
+    private func beginStopping() -> AudioCapture? {
+        guard phase == .recording else { return nil }
         clock?.cancel(); clock = nil
         update(.recognizing, "正在等待最终识别结果…")
-        let capture = self.capture
-        Task { await capture?.stop() }
+        return capture
     }
     func cancel() {
         guard canCancel else { return }

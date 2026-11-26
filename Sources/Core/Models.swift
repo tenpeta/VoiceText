@@ -1,7 +1,7 @@
 import Foundation
 
 enum ASRProvider: String, Codable, CaseIterable, Identifiable, Sendable {
-    case doubao, qwen, tencent
+    case doubao, qwen, tencent, xunfei
 
     var id: String { rawValue }
     var title: String {
@@ -9,6 +9,7 @@ enum ASRProvider: String, Codable, CaseIterable, Identifiable, Sendable {
         case .doubao: return "火山引擎"
         case .qwen: return "阿里云百炼"
         case .tencent: return "腾讯云"
+        case .xunfei: return "科大讯飞"
         }
     }
     var defaultEndpoint: String {
@@ -16,6 +17,7 @@ enum ASRProvider: String, Codable, CaseIterable, Identifiable, Sendable {
         case .doubao: return "wss://openspeech.bytedance.com/api/v3/sauc/bigmodel_nostream"
         case .qwen: return "wss://{WorkspaceId}.cn-beijing.maas.aliyuncs.com/api-ws/v1/inference"
         case .tencent: return "wss://asr.cloud.tencent.com/asr/v2"
+        case .xunfei: return "wss://iat.cn-huabei-1.xf-yun.com/v1"
         }
     }
     var defaultModel: String {
@@ -23,6 +25,7 @@ enum ASRProvider: String, Codable, CaseIterable, Identifiable, Sendable {
         case .doubao: return "volc.seedasr.sauc.duration"
         case .qwen: return "qwen-audio-3.1-asr-flash-message"
         case .tencent: return "Hy-ASR-3.0-preview"
+        case .xunfei: return "spark_asr_v2"
         }
     }
     var modelTitle: String {
@@ -30,10 +33,18 @@ enum ASRProvider: String, Codable, CaseIterable, Identifiable, Sendable {
         case .doubao: return "豆包流式语音识别 2.0"
         case .qwen: return "千问流式语音识别 3.1 Flash Message"
         case .tencent: return "混元语音识别 3.0 预览版"
+        case .xunfei: return "语音听写大模型 V2.0"
         }
     }
 
-    var modelID: String { self == .doubao ? "Doubao-Seed-ASR-2.0" : defaultModel }
+    var modelID: String {
+        switch self {
+        case .doubao: return "Doubao-Seed-ASR-2.0"
+        case .xunfei: return "Spark-ASR-2.0"
+        case .qwen, .tencent: return defaultModel
+        }
+    }
+    var maxRecordingSeconds: Int { self == .xunfei ? 60 : 180 }
 
     static func qwenConfiguration(workspaceID: String) throws -> ServiceConfiguration {
         let id = workspaceID.trimmingCharacters(in: .whitespacesAndNewlines)

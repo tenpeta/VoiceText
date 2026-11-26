@@ -378,6 +378,7 @@ private struct SpeechVocabularySettings: View {
         case .doubao: return limit
         case .qwen: return limit + "英文短语最多 7 个单词，含中文等非 ASCII 字符时最多 15 个字符。"
         case .tencent: return limit + "腾讯云要求每条最多 30 个字符（最多 10 个汉字），且不能含空格、英文逗号或竖线。"
+        case .xunfei: return limit + "讯飞单次发送的热词上下文最多 2 KB。"
         }
     }
 
@@ -542,6 +543,7 @@ private struct VoiceSettings: View {
     @ObservedObject var settings: AppSettings
     @ObservedObject var voice: VoiceCoordinator
     @State private var asrKey = ""
+    @State private var xunfeiAPIKey = ""
     @State private var cleanupKey = ""
     @State private var testingConnection = false
     @State private var connectionPassed = false
@@ -561,6 +563,8 @@ private struct VoiceSettings: View {
                 case .tencent:
                     TextField("AppID", text: Binding(get: { settings.value.tencentAppID ?? "" }, set: { settings.value.tencentAppID = $0 }))
                     TextField("SecretId", text: Binding(get: { settings.value.tencentSecretID ?? "" }, set: { settings.value.tencentSecretID = $0 }))
+                case .xunfei:
+                    TextField("AppID", text: Binding(get: { settings.value.xunfeiAppID ?? "" }, set: { settings.value.xunfeiAppID = $0 }))
                 case .doubao:
                     Picker("控制台鉴权", selection: Binding(get: { settings.value.doubaoLegacyAuth ?? false }, set: { settings.value.doubaoLegacyAuth = $0 })) {
                         Text("新版控制台").tag(false)
@@ -571,6 +575,9 @@ private struct VoiceSettings: View {
                     }
                 }
                 SecureField(asrKeyLabel, text: $asrKey)
+                if settings.value.provider == .xunfei {
+                    SecureField("APIKey", text: $xunfeiAPIKey)
+                }
                 if settings.value.provider == .qwen {
                     Toggle("文本润色", isOn: Binding(get: { settings.value.qwenPolish ?? false },
                                                    set: { settings.value.qwenPolish = $0 }))
@@ -581,7 +588,7 @@ private struct VoiceSettings: View {
                 HStack {
                     Button("保存密钥") {
                         resetConnectionResult()
-                        save(asrKey, account: asrAccount)
+                        saveASRCredentials()
                     }
                     .disabled(testingConnection)
                     Button(testingConnection ? "连接中…" : "测试连接") { testConnection() }
@@ -599,6 +606,8 @@ private struct VoiceSettings: View {
                 }
                 if settings.value.provider == .doubao {
                     Text("使用小时版，按语音时长计费。").font(.caption).foregroundStyle(.secondary)
+                } else if settings.value.provider == .xunfei {
+                    Text("单次录音最长 60 秒。").font(.caption).foregroundStyle(.secondary)
                 }
             }
             SpeechVocabularySettings(text: Binding(get: { settings.value.speechHotwords ?? "" },
@@ -635,8 +644,19 @@ private struct VoiceSettings: View {
             .onChange(of: connectionInputs) { resetConnectionResult() }
             .onChange(of: asrAccount, initial: true) {
                 asrKey = ""
-                do { asrKey = try CredentialStore.shared.read(asrAccount) }
-                catch { message = error.localizedDescription }
+                xunfeiAPIKey = ""
+                do {
+                    let stored = try CredentialStore.shared.read(asrAccount)
+                    if settings.value.provider == .xunfei {
+                        if !stored.isEmpty {
+                            let credentials = try JSONDecoder().decode(XunfeiCredentials.self, from: Data(stored.utf8))
+                            xunfeiAPIKey = credentials.apiKey
+                            asrKey = credentials.apiSecret
+                        }
+                    } else {
+                        asrKey = stored
+                    }
+                } catch { message = error.localizedDescription }
             }
             .onAppear {
                 do { cleanupKey = try CredentialStore.shared.read("cleanup") }
@@ -652,6 +672,7 @@ private struct VoiceSettings: View {
         case .doubao: return [asrAccount, value.doubaoAppID ?? "", String(value.doubaoPolish ?? false), asrKey]
         case .qwen: return [asrAccount, value.qwenWorkspaceID ?? "", String(value.qwenPolish ?? false), asrKey]
         case .tencent: return [asrAccount, value.tencentAppID ?? "", value.tencentSecretID ?? "", asrKey]
+        case .xunfei: return [asrAccount, value.xunfeiAppID ?? "", xunfeiAPIKey, asrKey]
         }
     }
 
@@ -665,6 +686,7 @@ private struct VoiceSettings: View {
         case .doubao: return settings.value.doubaoLegacyAuth == true ? "Access Token" : "API Key"
         case .qwen: return "API Key"
         case .tencent: return "SecretKey"
+        case .xunfei: return "APISecret"
         }
     }
 
@@ -682,13 +704,24 @@ private struct VoiceSettings: View {
                 let service = try configuration.asrConfiguration()
                 let connection = VoiceAudioSink(settings: configuration, configuration: service, key: key)
                 sink = connection
-                try await connection.start()
+                try await connection.start(testingConnection: true)
                 if testedInputs == connectionInputs { connectionPassed = true }
             } catch {
                 if testedInputs == connectionInputs { connectionError = error.localizedDescription }
             }
             await sink?.cancel()
         }
+    }
+    private func saveASRCredentials() {
+        guard settings.value.provider == .xunfei else { save(asrKey, account: asrAccount); return }
+        let apiKey = xunfeiAPIKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        let apiSecret = asrKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        if apiKey.isEmpty && apiSecret.isEmpty { save("", account: asrAccount); return }
+        guard !apiKey.isEmpty, !apiSecret.isEmpty else { message = "请同时填写 APIKey 和 APISecret。"; return }
+        do {
+            let credentials = XunfeiCredentials(apiKey: apiKey, apiSecret: apiSecret)
+            save(String(decoding: try JSONEncoder().encode(credentials), as: UTF8.self), account: asrAccount)
+        } catch { message = error.localizedDescription }
     }
     private func save(_ value: String, account: String) {
         do { try CredentialStore.shared.save(value.trimmingCharacters(in: .whitespacesAndNewlines), account: account); message = value.isEmpty ? "已删除密钥。" : "已保存到本机。" }

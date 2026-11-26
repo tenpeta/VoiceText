@@ -2,6 +2,7 @@ import Foundation
 
 struct SpeechHotwords {
     static let limit = 128
+    static let xunfeiContextLimit = 2048
     let words: [String]
     let skippedCount: Int
 
@@ -9,14 +10,25 @@ struct SpeechHotwords {
         var words: [String] = []
         var skippedCount = 0
         for word in Self.entries(in: text) {
-            if words.count < Self.limit && Self.isCompatible(word, provider: provider) {
-                words.append(word)
-            } else {
+            guard words.count < Self.limit, Self.isCompatible(word, provider: provider) else {
                 skippedCount += 1
+                continue
             }
+            if provider == .xunfei,
+               ((try? Self.xunfeiContext(words + [word]).utf8.count) ?? Int.max) > Self.xunfeiContextLimit {
+                skippedCount += 1
+                continue
+            }
+            words.append(word)
         }
         self.words = words
         self.skippedCount = skippedCount
+    }
+
+    static func xunfeiContext(_ words: [String]) throws -> String {
+        let hotwords = words.map { ["text": $0, "weight": 1] as [String: Any] }
+        let data = try JSONSerialization.data(withJSONObject: ["bias": ["hotword": hotwords]], options: [.withoutEscapingSlashes])
+        return String(decoding: data, as: UTF8.self)
     }
 
     static func entries(in text: String) -> [String] {
@@ -29,7 +41,7 @@ struct SpeechHotwords {
     private static func isCompatible(_ word: String, provider: ASRProvider) -> Bool {
         guard word.rangeOfCharacter(from: .controlCharacters) == nil else { return false }
         switch provider {
-        case .doubao:
+        case .doubao, .xunfei:
             return true
         case .qwen:
             if word.utf8.allSatisfy({ $0 < 128 }) {

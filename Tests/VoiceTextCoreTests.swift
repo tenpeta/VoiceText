@@ -195,6 +195,58 @@ final class VoiceTextCoreTests: XCTestCase {
         XCTAssertEqual(url.absoluteString, "wss://asr.cloud.tencent.com/asr/v2/123456?engine_model_type=Hy-ASR-3.0-preview&expired=1700000600&nonce=42&secretid=TestID&timestamp=1700000000&voice_format=1&voice_id=voice-test&signature=Uz3FCWPfYfs7RrOhNoGz4TonS34%3D")
     }
 
+    func testXunfeiSignsRequestAndUsesDefaultRecognitionParameters() throws {
+        let configuration = ServiceConfiguration.preset(.xunfei)
+        let url = try XunfeiSession.signedURL(configuration: configuration,
+                                             credentials: .init(apiKey: "test-key", apiSecret: "test-secret"),
+                                             date: Date(timeIntervalSince1970: 1700000000))
+        XCTAssertEqual(url.path, "/v1")
+        let items = try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems)
+        XCTAssertEqual(items.first { $0.name == "host" }?.value, "iat.cn-huabei-1.xf-yun.com")
+        XCTAssertEqual(items.first { $0.name == "date" }?.value, "Tue, 14 Nov 2023 22:13:20 GMT")
+        let encoded = try XCTUnwrap(items.first { $0.name == "authorization" }?.value)
+        let authorization = try XCTUnwrap(Data(base64Encoded: encoded))
+        XCTAssertEqual(String(decoding: authorization, as: UTF8.self),
+                       #"api_key="test-key", algorithm="hmac-sha256", headers="host date request-line", signature="RRZ8e71v6O6qh73c64bXGCZNFwDITgM1dJlb56Br6uY=""#)
+
+        let oversized = String(repeating: "词", count: 700)
+        let hotwords = SpeechHotwords("Codex\n\(oversized)\n项目名", provider: .xunfei)
+        XCTAssertEqual(hotwords.words, ["Codex", "项目名"])
+        XCTAssertEqual(hotwords.skippedCount, 1)
+        let context = try SpeechHotwords.xunfeiContext(hotwords.words)
+        for status in 0...2 {
+            let audio = status == 2 ? Data() : Data([1, 2])
+            let frame = try XunfeiSession.audioFrame(audio, status: status, sequence: status + 1,
+                                                    appID: "app", model: configuration.model, context: context)
+            let json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(frame.utf8)) as? [String: Any])
+            let payload = try XCTUnwrap(json["payload"] as? [String: [String: Any]])
+            XCTAssertEqual(payload["audio"]?["status"] as? Int, status)
+            XCTAssertEqual(payload["audio"]?["seq"] as? Int, status + 1)
+            XCTAssertEqual(payload["audio"]?["audio"] as? String, audio.base64EncodedString())
+            if status == 0 {
+                let iat = try XCTUnwrap((json["parameter"] as? [String: [String: Any]])?["iat"])
+                XCTAssertEqual(Set(iat.keys), ["domain", "language", "accent", "result", "context"])
+                XCTAssertEqual(iat["domain"] as? String, "spark_asr_v2")
+                XCTAssertEqual(iat["context"] as? String, context)
+            } else {
+                XCTAssertNil(json["parameter"])
+            }
+        }
+    }
+
+    func testXunfeiDecodesFinalTranscriptAndReportsServiceErrors() throws {
+        func response(_ text: String) -> Data {
+            let encoded = Data(text.utf8).base64EncodedString()
+            return Data(#"{"header":{"code":0,"status":2},"payload":{"result":{"seq":8,"text":"\#(encoded)"}}}"#.utf8)
+        }
+        let result = try XunfeiSession.decodeResponse(response(#"{"sn":3,"ws":[{"cw":[{"w":"你好"}]},{"cw":[{"w":"，"}]},{"cw":[{"w":"Codex"}]}]}"#))
+        XCTAssertTrue(result.finished)
+        XCTAssertEqual(result.segment?.sequence, 3)
+        XCTAssertEqual(result.segment?.text, "你好，Codex")
+        XCTAssertThrowsError(try XunfeiSession.decodeResponse(response(#"{"ret":10005}"#)))
+        XCTAssertThrowsError(try XunfeiSession.decodeResponse(Data(#"{"header":{"code":10005,"message":"error"}}"#.utf8)))
+    }
+
     func testQwenBeijingConfigurationAndWebSocketRequest() throws {
         let configuration = try ASRProvider.qwenConfiguration(workspaceID: " ws-example ")
         XCTAssertEqual(try configuration.url(streaming: true).absoluteString,

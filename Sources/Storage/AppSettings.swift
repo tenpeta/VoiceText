@@ -86,6 +86,7 @@ struct SettingsValue: Codable {
     var qwenWorkspaceID: String? = nil
     var tencentAppID: String? = nil
     var tencentSecretID: String? = nil
+    var xunfeiAppID: String? = nil
     var cleanupEnabled = false
     var cleanup = ServiceConfiguration(endpoint: "https://api.openai.com/v1/chat/completions", model: "")
     var voiceKeyCode: UInt16 = 61 // Right Option
@@ -99,7 +100,7 @@ struct SettingsValue: Codable {
         switch provider {
         case .doubao: return doubao
         case .qwen: return try ASRProvider.qwenConfiguration(workspaceID: qwenWorkspaceID ?? "")
-        case .tencent: return .preset(.tencent)
+        case .tencent, .xunfei: return .preset(provider)
         }
     }
 }
