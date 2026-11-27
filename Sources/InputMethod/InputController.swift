@@ -5,6 +5,9 @@ import InputMethodKit
 @objc(VoiceTextInputController)
 final class InputController: IMKInputController {
     private static let spotlightBundleIdentifiers: Set<String> = ["com.apple.Spotlight", "com.apple.campo"]
+    private static let terminalBundleIdentifiers: Set<String> = [
+        "com.apple.Terminal", "com.googlecode.iterm2", "com.mitchellh.ghostty"
+    ]
     private var shortcutTracker = SingleKeyShortcutTracker()
     private var session: RimeSession?
     private weak var textClient: IMKTextInput?
@@ -66,7 +69,7 @@ final class InputController: IMKInputController {
             return true
         }
         if event.keyCode == 53, runtime.voice.busy { runtime.voice.cancel(); return true }
-        if event.modifierFlags.contains(.command) { return false }
+        if runtime.asciiMode || event.modifierFlags.contains(.command) { return false }
         ensureSession()
         guard let session else { return false }
         if let snapshot = currentSnapshot, !snapshot.candidates.isEmpty,
@@ -121,7 +124,13 @@ final class InputController: IMKInputController {
         return consumed
     }
     override func commitComposition(_ sender: Any!) { finishComposition() }
-    override func cancelComposition() { session?.clear(); setPreedit("", caret: 0); hidePalettes() }
+    override func cancelComposition() {
+        session?.clear()
+        currentSnapshot = nil
+        candidateStart = 0
+        setPreedit("", caret: 0)
+        hidePalettes()
+    }
 
     private func ensureSession() {
         guard session == nil else { return }
@@ -180,15 +189,20 @@ final class InputController: IMKInputController {
         session.finish()
         if let text = session.takeCommit() { commit(text) }
         else if !raw.isEmpty { commit(raw) }
-        session.clear(); setPreedit("", caret: 0); hidePalettes()
+        cancelComposition()
     }
     func insertVoice(_ text: String) async -> Bool {
         let interval = Performance.voice.beginInterval("VoiceCommit")
         defer { Performance.voice.endInterval("VoiceCommit", interval) }
-        guard let textClient, isCurrentInputTarget(),
-              textClient.bundleIdentifier() != Bundle.main.bundleIdentifier,
+        guard let textClient, let identifier = textClient.bundleIdentifier(),
+              isCurrentInputTarget(), identifier != Bundle.main.bundleIdentifier,
               InputInstaller.isSelected else { return false }
         finishComposition()
+        // Terminal TUIs can receive insertText without exposing their editable buffer to IMK.
+        if Self.terminalBundleIdentifiers.contains(identifier) {
+            textClient.insertText(text, replacementRange: replacement)
+            return true
+        }
         let selection = textClient.selectedRange()
         textClient.insertText(text, replacementRange: replacement)
         // Do not require document access AND caret access: clients often expose only one.
@@ -278,8 +292,8 @@ final class InputController: IMKInputController {
             // express_editor Return keeps confirmed segments and commits the remaining raw input.
             _ = session.process(key: 0xff0d, modifiers: 0)
             if let text = session.takeCommit() { commit(text) }
-            session.clear(); setPreedit("", caret: 0); hidePalettes()
         }
+        cancelComposition()
         AppRuntime.shared.asciiMode.toggle(); applyOptions()
     }
     private static func rimeKey(_ event: NSEvent) -> Int32? {
