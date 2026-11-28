@@ -42,7 +42,11 @@ final class AppRuntime {
             MainActor.assumeIsolated {
                 guard let self else { return }
                 let selected = InputInstaller.isSelected
-                if !selected { self.activeController?.deactivateServer(nil); self.candidates.hide() }
+                if !selected {
+                    self.asciiMode = false
+                    self.activeController?.deactivateServer(nil)
+                    self.candidates.hide()
+                }
                 self.voice.inputSourceDidChange(selected: selected)
             }
         })

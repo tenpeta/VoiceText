@@ -205,20 +205,25 @@ final class InputController: IMKInputController {
         }
         let selection = textClient.selectedRange()
         textClient.insertText(text, replacementRange: replacement)
-        // Do not require document access AND caret access: clients often expose only one.
-        // Read from the original client even if focus moves after insertion.
-        for delay in [60, 100, 200] {
-            do { try await Task.sleep(for: .milliseconds(delay)) }
-            catch { return false }
-            let caret = textClient.selectedRange()
-            let length = text.utf16.count
-            let originalKnown = selection.location != NSNotFound && selection.length != NSNotFound
+        let length = text.utf16.count
+        let originalKnown = selection.location != NSNotFound && selection.length != NSNotFound
+        // Some clients update immediately, while others publish the edit asynchronously.
+        // Check the same client before yielding so a subsequent focus change cannot hide a synchronous edit.
+        func confirmed() -> Bool {
             let atOriginal = originalKnown
                 ? textClient.attributedSubstring(from: NSRange(location: selection.location, length: length))?.string : nil
+            if atOriginal == text { return true }
+            let caret = textClient.selectedRange()
             let beforeCaret = caret.location != NSNotFound && caret.location >= length
                 ? textClient.attributedSubstring(from: NSRange(location: caret.location - length, length: length))?.string : nil
-            if VoiceInsertionCheck.confirmed(text: text, original: selection, current: caret,
-                                              textAtOriginal: atOriginal, textBeforeCaret: beforeCaret) { return true }
+            return VoiceInsertionCheck.confirmed(text: text, original: selection, current: caret,
+                                                 textAtOriginal: atOriginal, textBeforeCaret: beforeCaret)
+        }
+        if confirmed() { return true }
+        for delay in [60, 100, 200, 400] {
+            do { try await Task.sleep(for: .milliseconds(delay)) }
+            catch { return false }
+            if confirmed() { return true }
         }
         return false
     }
