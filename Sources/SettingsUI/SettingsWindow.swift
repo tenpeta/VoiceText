@@ -542,72 +542,31 @@ private struct VocabularyTagLayout: Layout {
 private struct VoiceSettings: View {
     @ObservedObject var settings: AppSettings
     @ObservedObject var voice: VoiceCoordinator
+    @State private var showingProviderSheet = false
+    @State private var inspectedProvider: ASRProvider?
     @State private var asrKey = ""
     @State private var xunfeiAPIKey = ""
     @State private var cleanupKey = ""
     @State private var testingConnection = false
     @State private var connectionPassed = false
     @State private var connectionError: String?
+    @State private var asrMessage: String?
     @State private var message = ""
     @State private var permission = AVCaptureDevice.authorizationStatus(for: .audio)
+    private let providerColumns = Array(repeating: GridItem(.flexible(), spacing: 10), count: 2)
+
     var body: some View {
         Form {
             Section("语音识别") {
-                Picker("服务商", selection: $settings.value.provider) { ForEach(ASRProvider.allCases) { Text($0.title).tag($0) } }.disabled(voice.busy || testingConnection)
-                LabeledContent("模型名称", value: settings.value.provider.modelTitle)
-                LabeledContent("模型 ID", value: settings.value.provider.modelID)
-                switch settings.value.provider {
-                case .qwen:
-                    LabeledContent("地域", value: "华北2（北京）")
-                    TextField("业务空间 ID", text: Binding(get: { settings.value.qwenWorkspaceID ?? "" }, set: { settings.value.qwenWorkspaceID = $0 }))
-                case .tencent:
-                    TextField("AppID", text: Binding(get: { settings.value.tencentAppID ?? "" }, set: { settings.value.tencentAppID = $0 }))
-                    TextField("SecretId", text: Binding(get: { settings.value.tencentSecretID ?? "" }, set: { settings.value.tencentSecretID = $0 }))
-                case .xunfei:
-                    TextField("AppID", text: Binding(get: { settings.value.xunfeiAppID ?? "" }, set: { settings.value.xunfeiAppID = $0 }))
-                case .doubao:
-                    Picker("控制台鉴权", selection: Binding(get: { settings.value.doubaoLegacyAuth ?? false }, set: { settings.value.doubaoLegacyAuth = $0 })) {
-                        Text("新版控制台").tag(false)
-                        Text("旧版控制台").tag(true)
+                HStack(spacing: 12) {
+                    SpeechProviderCard(provider: settings.value.provider, selected: true) {
+                        openProviderSheet(for: settings.value.provider)
                     }
-                    if settings.value.doubaoLegacyAuth == true {
-                        TextField("App ID", text: Binding(get: { settings.value.doubaoAppID ?? "" }, set: { settings.value.doubaoAppID = $0 }))
+                    Button("更多...") {
+                        openProviderSheet()
                     }
-                }
-                SecureField(asrKeyLabel, text: $asrKey)
-                if settings.value.provider == .xunfei {
-                    SecureField("APIKey", text: $xunfeiAPIKey)
-                }
-                if settings.value.provider == .qwen {
-                    Toggle("文本润色", isOn: Binding(get: { settings.value.qwenPolish ?? false },
-                                                   set: { settings.value.qwenPolish = $0 }))
-                } else if settings.value.provider == .doubao {
-                    Toggle("语义顺滑", isOn: Binding(get: { settings.value.doubaoPolish ?? false },
-                                                   set: { settings.value.doubaoPolish = $0 }))
-                }
-                HStack {
-                    Button("保存密钥") {
-                        resetConnectionResult()
-                        saveASRCredentials()
-                    }
-                    .disabled(testingConnection)
-                    Button(testingConnection ? "连接中…" : "测试连接") { testConnection() }
-                        .disabled(voice.busy || testingConnection)
-                    if connectionPassed {
-                        Image(systemName: "checkmark.circle.fill")
-                            .symbolRenderingMode(.monochrome)
-                            .foregroundStyle(.secondary)
-                            .help("连接测试通过")
-                            .accessibilityLabel("连接测试通过")
-                    }
-                }
-                if let connectionError {
-                    Text(connectionError).font(.caption).foregroundStyle(.secondary)
-                }
-                if settings.value.provider == .doubao {
-                    Text("使用小时版，按语音时长计费。").font(.caption).foregroundStyle(.secondary)
-                } else if settings.value.provider == .xunfei {
-                    Text("单次录音最长 60 秒。").font(.caption).foregroundStyle(.secondary)
+                    .fixedSize()
+                    .accessibilityLabel("更多服务商")
                 }
             }
             SpeechVocabularySettings(text: Binding(get: { settings.value.speechHotwords ?? "" },
@@ -632,22 +591,24 @@ private struct VoiceSettings: View {
                     TextField("文本整理接口完整地址", text: $settings.value.cleanup.endpoint)
                     TextField("文本模型名称", text: $settings.value.cleanup.model)
                     SecureField("文本整理 API Key", text: $cleanupKey)
-                    Button("保存整理密钥") { save(cleanupKey, account: "cleanup") }
+                    Button("保存整理密钥") { message = save(cleanupKey, account: "cleanup") }
                     Text("整理失败时使用原始转写。").font(.caption).foregroundStyle(.secondary)
                 }
             }
             if !message.isEmpty { Text(message).font(.caption).foregroundStyle(.secondary) }
         }.formStyle(.grouped)
+            .sheet(isPresented: $showingProviderSheet) { providerSheet }
             .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
                 permission = AVCaptureDevice.authorizationStatus(for: .audio)
             }
             .onChange(of: connectionInputs) { resetConnectionResult() }
             .onChange(of: asrAccount, initial: true) {
+                asrMessage = nil
                 asrKey = ""
                 xunfeiAPIKey = ""
                 do {
                     let stored = try CredentialStore.shared.read(asrAccount)
-                    if settings.value.provider == .xunfei {
+                    if providerConfiguration.provider == .xunfei {
                         if !stored.isEmpty {
                             let credentials = try JSONDecoder().decode(XunfeiCredentials.self, from: Data(stored.utf8))
                             xunfeiAPIKey = credentials.apiKey
@@ -656,7 +617,7 @@ private struct VoiceSettings: View {
                     } else {
                         asrKey = stored
                     }
-                } catch { message = error.localizedDescription }
+                } catch { asrMessage = error.localizedDescription }
             }
             .onAppear {
                 do { cleanupKey = try CredentialStore.shared.read("cleanup") }
@@ -664,15 +625,166 @@ private struct VoiceSettings: View {
             }
     }
 
-    private var asrAccount: String { settings.value.asrAccount }
+    private func openProviderSheet(for provider: ASRProvider? = nil) {
+        inspectedProvider = provider
+        showingProviderSheet = true
+    }
+
+    private var providerSheet: some View {
+        let providerListTitle = "模型 API 服务商"
+        return VStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 16) {
+                if let provider = inspectedProvider {
+                    Button {
+                        inspectedProvider = nil
+                    } label: {
+                        Label(providerListTitle, systemImage: "chevron.left")
+                    }
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(Color.indigo)
+
+                    HStack(spacing: 10) {
+                        SpeechProviderIcon(provider: provider)
+                        providerSheetTitle(provider.title)
+                    }
+                } else {
+                    providerSheetTitle(providerListTitle)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 20)
+            .padding(.top, 20)
+
+            if let provider = inspectedProvider {
+                providerSettings(for: provider)
+            } else {
+                providerList
+            }
+
+            Divider()
+            HStack(spacing: 8) {
+                Spacer()
+                Button(inspectedProvider == settings.value.provider ? "完成" : "关闭") {
+                    showingProviderSheet = false
+                }
+                .keyboardShortcut(.cancelAction)
+
+                if let provider = inspectedProvider, provider != settings.value.provider {
+                    Button("使用此服务商") {
+                        settings.value.provider = provider
+                        showingProviderSheet = false
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(voice.busy || testingConnection)
+                }
+            }
+            .padding(16)
+        }
+        .frame(width: 540, height: 470)
+        .tint(.indigo)
+    }
+
+    private func providerSheetTitle(_ title: String) -> some View {
+        Text(title)
+            .font(.title2.weight(.semibold))
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    private var providerList: some View {
+        ScrollView {
+            LazyVGrid(columns: providerColumns, spacing: 10) {
+                ForEach(ASRProvider.allCases) { provider in
+                    let selected = provider == settings.value.provider
+                    SpeechProviderCard(provider: provider, selected: selected) {
+                        inspectedProvider = provider
+                    }
+                }
+            }
+            .padding(20)
+        }
+    }
+
+    private func providerSettings(for provider: ASRProvider) -> some View {
+        Form {
+            Section {
+                LabeledContent("模型名称", value: provider.modelTitle)
+                LabeledContent("模型 ID", value: provider.modelID)
+                switch provider {
+                case .qwen:
+                    LabeledContent("地域", value: "华北2（北京）")
+                    TextField("业务空间 ID", text: Binding(get: { settings.value.qwenWorkspaceID ?? "" }, set: { settings.value.qwenWorkspaceID = $0 }))
+                case .tencent:
+                    TextField("AppID", text: Binding(get: { settings.value.tencentAppID ?? "" }, set: { settings.value.tencentAppID = $0 }))
+                    TextField("SecretId", text: Binding(get: { settings.value.tencentSecretID ?? "" }, set: { settings.value.tencentSecretID = $0 }))
+                case .xunfei:
+                    TextField("AppID", text: Binding(get: { settings.value.xunfeiAppID ?? "" }, set: { settings.value.xunfeiAppID = $0 }))
+                case .doubao:
+                    Picker("控制台鉴权", selection: Binding(get: { settings.value.doubaoLegacyAuth ?? false }, set: { settings.value.doubaoLegacyAuth = $0 })) {
+                        Text("新版控制台").tag(false)
+                        Text("旧版控制台").tag(true)
+                    }
+                    if settings.value.doubaoLegacyAuth == true {
+                        TextField("App ID", text: Binding(get: { settings.value.doubaoAppID ?? "" }, set: { settings.value.doubaoAppID = $0 }))
+                    }
+                }
+                SecureField(asrKeyLabel(for: provider), text: $asrKey)
+                if provider == .xunfei {
+                    SecureField("APIKey", text: $xunfeiAPIKey)
+                }
+                if provider == .qwen {
+                    Toggle("文本润色", isOn: Binding(get: { settings.value.qwenPolish ?? false },
+                                                   set: { settings.value.qwenPolish = $0 }))
+                } else if provider == .doubao {
+                    Toggle("语义顺滑", isOn: Binding(get: { settings.value.doubaoPolish ?? false },
+                                                   set: { settings.value.doubaoPolish = $0 }))
+                }
+                HStack {
+                    Button("保存密钥") {
+                        resetConnectionResult()
+                        saveASRCredentials()
+                    }
+                    .disabled(testingConnection)
+                    Button(testingConnection ? "连接中…" : "测试连接") { testConnection() }
+                        .disabled(voice.busy || testingConnection)
+                    if connectionPassed {
+                        Image(systemName: "checkmark.circle.fill")
+                            .symbolRenderingMode(.monochrome)
+                            .foregroundStyle(.secondary)
+                            .help("连接测试通过")
+                            .accessibilityLabel("连接测试通过")
+                    }
+                }
+                if let asrMessage {
+                    Text(asrMessage).font(.caption).foregroundStyle(.secondary)
+                }
+                if let connectionError {
+                    Text(connectionError).font(.caption).foregroundStyle(.secondary)
+                }
+                if provider == .doubao {
+                    Text("使用小时版，按语音时长计费。").font(.caption).foregroundStyle(.secondary)
+                } else if provider == .xunfei {
+                    Text("单次录音最长 60 秒。").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        }
+        .formStyle(.grouped)
+    }
+
+    private var providerConfiguration: SettingsValue {
+        var configuration = settings.value
+        if let inspectedProvider { configuration.provider = inspectedProvider }
+        return configuration
+    }
+
+    private var asrAccount: String { providerConfiguration.asrAccount }
 
     private var connectionInputs: [String] {
-        let value = settings.value
+        let value = providerConfiguration
         switch value.provider {
-        case .doubao: return [asrAccount, value.doubaoAppID ?? "", String(value.doubaoPolish ?? false), asrKey]
-        case .qwen: return [asrAccount, value.qwenWorkspaceID ?? "", String(value.qwenPolish ?? false), asrKey]
-        case .tencent: return [asrAccount, value.tencentAppID ?? "", value.tencentSecretID ?? "", asrKey]
-        case .xunfei: return [asrAccount, value.xunfeiAppID ?? "", xunfeiAPIKey, asrKey]
+        case .doubao: return [value.asrAccount, value.doubaoAppID ?? "", String(value.doubaoPolish ?? false), asrKey]
+        case .qwen: return [value.asrAccount, value.qwenWorkspaceID ?? "", String(value.qwenPolish ?? false), asrKey]
+        case .tencent: return [value.asrAccount, value.tencentAppID ?? "", value.tencentSecretID ?? "", asrKey]
+        case .xunfei: return [value.asrAccount, value.xunfeiAppID ?? "", xunfeiAPIKey, asrKey]
         }
     }
 
@@ -681,8 +793,8 @@ private struct VoiceSettings: View {
         connectionError = nil
     }
 
-    private var asrKeyLabel: String {
-        switch settings.value.provider {
+    private func asrKeyLabel(for provider: ASRProvider) -> String {
+        switch provider {
         case .doubao: return settings.value.doubaoLegacyAuth == true ? "Access Token" : "API Key"
         case .qwen: return "API Key"
         case .tencent: return "SecretKey"
@@ -691,7 +803,7 @@ private struct VoiceSettings: View {
     }
 
     private func testConnection() {
-        let configuration = settings.value
+        let configuration = providerConfiguration
         let testedInputs = connectionInputs
         testingConnection = true
         resetConnectionResult()
@@ -713,19 +825,100 @@ private struct VoiceSettings: View {
         }
     }
     private func saveASRCredentials() {
-        guard settings.value.provider == .xunfei else { save(asrKey, account: asrAccount); return }
+        guard providerConfiguration.provider == .xunfei else {
+            asrMessage = save(asrKey, account: asrAccount)
+            return
+        }
         let apiKey = xunfeiAPIKey.trimmingCharacters(in: .whitespacesAndNewlines)
         let apiSecret = asrKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        if apiKey.isEmpty && apiSecret.isEmpty { save("", account: asrAccount); return }
-        guard !apiKey.isEmpty, !apiSecret.isEmpty else { message = "请同时填写 APIKey 和 APISecret。"; return }
+        if apiKey.isEmpty && apiSecret.isEmpty {
+            asrMessage = save("", account: asrAccount)
+            return
+        }
+        guard !apiKey.isEmpty, !apiSecret.isEmpty else {
+            asrMessage = "请同时填写 APIKey 和 APISecret。"
+            return
+        }
         do {
             let credentials = XunfeiCredentials(apiKey: apiKey, apiSecret: apiSecret)
-            save(String(decoding: try JSONEncoder().encode(credentials), as: UTF8.self), account: asrAccount)
-        } catch { message = error.localizedDescription }
+            asrMessage = save(String(decoding: try JSONEncoder().encode(credentials), as: UTF8.self),
+                              account: asrAccount)
+        } catch { asrMessage = error.localizedDescription }
     }
-    private func save(_ value: String, account: String) {
-        do { try CredentialStore.shared.save(value.trimmingCharacters(in: .whitespacesAndNewlines), account: account); message = value.isEmpty ? "已删除密钥。" : "已保存到本机。" }
-        catch { message = error.localizedDescription }
+
+    private func save(_ value: String, account: String) -> String {
+        let key = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        do {
+            try CredentialStore.shared.save(key, account: account)
+            return key.isEmpty ? "已删除密钥。" : "已保存到本机。"
+        } catch { return error.localizedDescription }
+    }
+}
+
+private struct SpeechProviderCard: View {
+    let provider: ASRProvider
+    let selected: Bool
+    let action: () -> Void
+    @Environment(\.isEnabled) private var isEnabled
+    @State private var hovering = false
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 12)
+        Button(action: action) {
+            HStack(spacing: 10) {
+                SpeechProviderIcon(provider: provider)
+                Text(provider.title)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(.primary)
+                Spacer(minLength: 4)
+                Image(systemName: selected ? "checkmark.circle.fill" : "chevron.right")
+                    .font(.system(size: selected ? 14 : 10, weight: .semibold))
+                    .foregroundStyle(selected ? Color.indigo : Color.secondary)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .background {
+                shape.fill(Color(nsColor: .controlBackgroundColor))
+                shape.fill(Color.indigo.opacity(backgroundOpacity))
+            }
+            .overlay {
+                shape.strokeBorder(selected ? Color.indigo.opacity(0.55) : Color(nsColor: .separatorColor))
+            }
+            .contentShape(shape)
+            .opacity(isEnabled ? 1 : 0.5)
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .accessibilityLabel(provider.title)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityHint("打开服务商设置")
+    }
+
+    private var backgroundOpacity: Double {
+        let selection = selected ? 0.08 : 0
+        return isEnabled && hovering ? selection + 0.06 : selection
+    }
+}
+
+private struct SpeechProviderIcon: View {
+    let provider: ASRProvider
+
+    private var symbol: String {
+        switch provider {
+        case .doubao: return "flame"
+        case .qwen: return "sparkles"
+        case .tencent: return "cloud"
+        case .xunfei: return "waveform"
+        }
+    }
+
+    var body: some View {
+        Image(systemName: symbol)
+            .font(.system(size: 15, weight: .medium))
+            .foregroundStyle(Color.indigo)
+            .frame(width: 32, height: 32)
+            .background(Color.indigo.opacity(0.11), in: RoundedRectangle(cornerRadius: 8))
+            .accessibilityHidden(true)
     }
 }
 
