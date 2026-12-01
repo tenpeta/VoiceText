@@ -12,6 +12,7 @@ actor VoiceAudioSink {
     private var tencent: TencentSession?
     private var qwen: QwenSession?
     private var xunfei: XunfeiSession?
+    private var realtimePCM: RealtimePCMSession?
     private var samples = 0
 
     init(settings: SettingsValue, configuration: ServiceConfiguration, key: String) {
@@ -40,6 +41,11 @@ actor VoiceAudioSink {
                                             credentials: credentials, hotwords: hotwords)
             xunfei = session
             try await session.start(testingConnection: testingConnection)
+        case .baidu, .soniox:
+            let service: RealtimePCMSession.Service = settings.provider == .baidu ? .baidu : .soniox
+            let session = try RealtimePCMSession(service: service, configuration: configuration, key: key)
+            realtimePCM = session
+            try await session.start(hotwords: hotwords, testingConnection: testingConnection)
         }
     }
     func append(_ pcm: Data) async throws -> Bool {
@@ -47,6 +53,7 @@ actor VoiceAudioSink {
         if let xunfei { return try await xunfei.append(pcm) }
         if let doubao { try await doubao.append(pcm) }
         else if let tencent { try await tencent.append(pcm) }
+        else if let realtimePCM { try await realtimePCM.append(pcm) }
         else { try await qwen?.append(pcm) }
         return true
     }
@@ -58,6 +65,7 @@ actor VoiceAudioSink {
         if let tencent { return try await tencent.finish() }
         if let qwen { return try await qwen.finish() }
         if let xunfei { return try await xunfei.finish() }
+        if let realtimePCM { return try await realtimePCM.finish() }
         throw CancellationError()
     }
     func cancel() async {
@@ -65,6 +73,7 @@ actor VoiceAudioSink {
         await tencent?.cancel(); tencent = nil
         await qwen?.cancel(); qwen = nil
         await xunfei?.cancel(); xunfei = nil
+        await realtimePCM?.cancel(); realtimePCM = nil
     }
 }
 

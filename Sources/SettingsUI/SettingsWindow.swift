@@ -331,10 +331,10 @@ private struct SpeechVocabularySettings: View {
                 }
                 .coordinateSpace(name: "VocabularyTags")
             }
-            Text("添加易误识别的词语或专有名词。")
+            Text(provider == .baidu ? providerLimits : "添加易误识别的词语或专有名词。")
                 .font(.caption)
                 .foregroundStyle(.secondary)
-            if active.count < entries.count {
+            if provider != .baidu, active.count < entries.count {
                 Text("带提示图标的热词会保留在本机，当前服务商会跳过。\(providerLimits)")
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -375,10 +375,11 @@ private struct SpeechVocabularySettings: View {
     private var providerLimits: String {
         let limit = "最多发送 \(SpeechHotwords.limit) 个词条。"
         switch provider {
-        case .doubao: return limit
+        case .doubao, .soniox: return limit
         case .qwen: return limit + "英文短语最多 7 个单词，含中文等非 ASCII 字符时最多 15 个字符。"
         case .tencent: return limit + "腾讯云要求每条最多 30 个字符（最多 10 个汉字），且不能含空格、英文逗号或竖线。"
         case .xunfei: return limit + "讯飞单次发送的热词上下文最多 2 KB。"
+        case .baidu: return "百度智能云当前模型不支持热词，词条仍会保存在本机。"
         }
     }
 
@@ -726,6 +727,8 @@ private struct VoiceSettings: View {
                     if settings.value.doubaoLegacyAuth == true {
                         TextField("App ID", text: Binding(get: { settings.value.doubaoAppID ?? "" }, set: { settings.value.doubaoAppID = $0 }))
                     }
+                case .baidu, .soniox:
+                    EmptyView()
                 }
                 SecureField(asrKeyLabel(for: provider), text: $asrKey)
                 if provider == .xunfei {
@@ -785,6 +788,7 @@ private struct VoiceSettings: View {
         case .qwen: return [value.asrAccount, value.qwenWorkspaceID ?? "", String(value.qwenPolish ?? false), asrKey]
         case .tencent: return [value.asrAccount, value.tencentAppID ?? "", value.tencentSecretID ?? "", asrKey]
         case .xunfei: return [value.asrAccount, value.xunfeiAppID ?? "", xunfeiAPIKey, asrKey]
+        case .baidu, .soniox: return [value.asrAccount, asrKey]
         }
     }
 
@@ -796,7 +800,7 @@ private struct VoiceSettings: View {
     private func asrKeyLabel(for provider: ASRProvider) -> String {
         switch provider {
         case .doubao: return settings.value.doubaoLegacyAuth == true ? "Access Token" : "API Key"
-        case .qwen: return "API Key"
+        case .qwen, .baidu, .soniox: return "API Key"
         case .tencent: return "SecretKey"
         case .xunfei: return "APISecret"
         }
@@ -909,6 +913,8 @@ private struct SpeechProviderIcon: View {
         case .qwen: return "sparkles"
         case .tencent: return "cloud"
         case .xunfei: return "waveform"
+        case .baidu: return "cloud.bolt"
+        case .soniox: return "waveform.path"
         }
     }
 

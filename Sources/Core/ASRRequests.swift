@@ -41,8 +41,10 @@ struct SpeechHotwords {
     private static func isCompatible(_ word: String, provider: ASRProvider) -> Bool {
         guard word.rangeOfCharacter(from: .controlCharacters) == nil else { return false }
         switch provider {
-        case .doubao, .xunfei:
+        case .doubao, .xunfei, .soniox:
             return true
+        case .baidu:
+            return false
         case .qwen:
             if word.utf8.allSatisfy({ $0 < 128 }) {
                 return word.split(separator: " ").count <= 7

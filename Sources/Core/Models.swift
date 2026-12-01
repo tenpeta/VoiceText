@@ -1,7 +1,7 @@
 import Foundation
 
 enum ASRProvider: String, Codable, CaseIterable, Identifiable, Sendable {
-    case doubao, qwen, tencent, xunfei
+    case doubao, qwen, tencent, xunfei, baidu, soniox
 
     var id: String { rawValue }
     var title: String {
@@ -10,6 +10,8 @@ enum ASRProvider: String, Codable, CaseIterable, Identifiable, Sendable {
         case .qwen: return "阿里云百炼"
         case .tencent: return "腾讯云"
         case .xunfei: return "科大讯飞"
+        case .baidu: return "百度智能云"
+        case .soniox: return "Soniox"
         }
     }
     var defaultEndpoint: String {
@@ -18,6 +20,8 @@ enum ASRProvider: String, Codable, CaseIterable, Identifiable, Sendable {
         case .qwen: return "wss://{WorkspaceId}.cn-beijing.maas.aliyuncs.com/api-ws/v1/inference"
         case .tencent: return "wss://asr.cloud.tencent.com/asr/v2"
         case .xunfei: return "wss://iat.cn-huabei-1.xf-yun.com/v1"
+        case .baidu: return "wss://aip.baidubce.com/ws/2.0/speech/publiccloudspeech/v1/asr"
+        case .soniox: return "wss://stt-rt.soniox.com/transcribe-websocket"
         }
     }
     var defaultModel: String {
@@ -26,6 +30,8 @@ enum ASRProvider: String, Codable, CaseIterable, Identifiable, Sendable {
         case .qwen: return "qwen-audio-3.1-asr-flash-message"
         case .tencent: return "Hy-ASR-3.0-preview"
         case .xunfei: return "spark_asr_v2"
+        case .baidu: return "qianfan-asr-v1"
+        case .soniox: return "stt-rt-v6"
         }
     }
     var modelTitle: String {
@@ -34,6 +40,8 @@ enum ASRProvider: String, Codable, CaseIterable, Identifiable, Sendable {
         case .qwen: return "千问流式语音识别 3.1 Flash Message"
         case .tencent: return "混元语音识别 3.0 预览版"
         case .xunfei: return "语音听写大模型 V2.0"
+        case .baidu: return "千帆实时语音识别大模型"
+        case .soniox: return "Soniox 实时语音识别 v6"
         }
     }
 
@@ -41,7 +49,7 @@ enum ASRProvider: String, Codable, CaseIterable, Identifiable, Sendable {
         switch self {
         case .doubao: return "Doubao-Seed-ASR-2.0"
         case .xunfei: return "Spark-ASR-2.0"
-        case .qwen, .tencent: return defaultModel
+        default: return defaultModel
         }
     }
     var maxRecordingSeconds: Int { self == .xunfei ? 60 : 180 }

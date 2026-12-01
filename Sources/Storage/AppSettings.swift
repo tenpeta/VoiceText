@@ -100,7 +100,7 @@ struct SettingsValue: Codable {
         switch provider {
         case .doubao: return doubao
         case .qwen: return try ASRProvider.qwenConfiguration(workspaceID: qwenWorkspaceID ?? "")
-        case .tencent, .xunfei: return .preset(provider)
+        case .tencent, .xunfei, .baidu, .soniox: return .preset(provider)
         }
     }
 }

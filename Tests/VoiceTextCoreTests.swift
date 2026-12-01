@@ -307,6 +307,58 @@ final class VoiceTextCoreTests: XCTestCase {
         XCTAssertEqual(items?.first { $0.name == "signature" }?.value, "dzuyy1bq90F/ss3tYlGUtkMQvSY=")
     }
 
+    func testBaiduRealtimeFramesDistinguishSentenceResultsFromStreamCompletion() throws {
+        let service = RealtimePCMSession.Service.baidu
+        let configuration = ServiceConfiguration.preset(.baidu)
+        let request = try service.request(configuration: configuration, key: "example-key")
+        XCTAssertEqual(request.url?.host, "aip.baidubce.com")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer example-key")
+        let hotwords = SpeechHotwords("Codex", provider: .baidu)
+        XCTAssertTrue(hotwords.words.isEmpty)
+        let start = try service.startMessage(model: configuration.model, hotwords: hotwords.words)
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(start.utf8)) as? [String: Any])
+        let parameters = try XCTUnwrap(body["data"] as? [String: Any])
+        XCTAssertEqual(body["type"] as? String, "START")
+        XCTAssertEqual(parameters["model"] as? String, "qianfan-asr-v1")
+        XCTAssertEqual(parameters["format"] as? String, "pcm")
+        XCTAssertEqual(parameters["sample"] as? Int, 16000)
+        XCTAssertEqual(service.finishMessage, #"{"type":"FINISH"}"#)
+
+        let interim = try service.decode(#"{"type":"MID_TEXT","err_no":0,"result":"语音"}"#)
+        XCTAssertTrue(interim.text.isEmpty)
+        let sentence = try service.decode(#"{"type":"FIN_TEXT","err_no":0,"result":"语音识别。"}"#)
+        XCTAssertEqual(sentence.text, "语音识别。")
+        XCTAssertFalse(sentence.finished)
+        XCTAssertNil(try service.decode(#"{"type":"FIN_TEXT","err_no":-3005}"#).sentenceError)
+        XCTAssertNotNil(try service.decode(#"{"type":"FIN_TEXT","err_no":-3013}"#).sentenceError)
+        XCTAssertThrowsError(try service.decode(#"{"type":"FIN_TEXT","err_no":-3004}"#))
+    }
+
+    func testSonioxRealtimeFramesSendHotwordsAndKeepOnlyFinalTokens() throws {
+        let service = RealtimePCMSession.Service.soniox
+        let configuration = ServiceConfiguration.preset(.soniox)
+        let request = try service.request(configuration: configuration, key: "example-key")
+        XCTAssertEqual(request.url?.absoluteString, "wss://stt-rt.soniox.com/transcribe-websocket")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer example-key")
+        let hotwords = SpeechHotwords("Codex\nClaude Code", provider: .soniox)
+        let start = try service.startMessage(model: configuration.model, hotwords: hotwords.words)
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(start.utf8)) as? [String: Any])
+        XCTAssertEqual(body["model"] as? String, "stt-rt-v6")
+        XCTAssertEqual(body["audio_format"] as? String, "pcm_s16le")
+        XCTAssertEqual(body["sample_rate"] as? Int, 16000)
+        XCTAssertEqual(body["num_channels"] as? Int, 1)
+        XCTAssertEqual(body["context"] as? [String: [String]], ["terms": ["Codex", "Claude Code"]])
+        XCTAssertEqual(service.finishMessage, "")
+
+        let result = try service.decode("""
+            {"finished":true,"tokens":[{"text":"你好","is_final":true},{"text":" Codex","is_final":true},
+                {"text":"<end>","is_final":true},{"text":"<fin>","is_final":true},{"text":"未确认","is_final":false}]}
+            """)
+        XCTAssertEqual(result.text, "你好 Codex")
+        XCTAssertTrue(result.finished)
+        XCTAssertThrowsError(try service.decode(#"{"error_code":401,"error_message":"Invalid API key"}"#))
+    }
+
     func testWAVHeaderLengthAndCleanup() throws {
         let wave = try WAVFile()
         let url = wave.url
