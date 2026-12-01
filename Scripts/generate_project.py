@@ -29,7 +29,7 @@ def main():
         resource_refs.append(obj(path, f'isa = PBXFileReference; lastKnownFileType = {kind}; path = {quote(path)}; sourceTree = SOURCE_ROOT;'))
     packaged_refs = []
     resource_builds = []
-    for path, kind in [("build/BundleSupport/Rime", "folder"), ("ThirdPartyNotices", "folder"), ("Resources/AppIcon.icns", "image.icns"), ("Resources/en.lproj", "folder"), ("Resources/InputSourceIcon.pdf", "image.pdf")]:
+    for path, kind in [("build/BundleSupport/Rime", "folder"), ("ThirdPartyNotices", "folder"), ("Resources/AppIcon.icns", "image.icns"), ("Resources/en.lproj", "folder"), ("Resources/InputSourceIcon.pdf", "image.pdf"), ("Resources/ProviderIcons.xcassets", "folder.assetcatalog")]:
         ref = obj(path, f'isa = PBXFileReference; lastKnownFileType = {kind}; path = {quote(path)}; sourceTree = SOURCE_ROOT;')
         packaged_refs.append(ref)
         resource_builds.append(obj("resource:" + path, f'isa = PBXBuildFile; fileRef = {ref};'))

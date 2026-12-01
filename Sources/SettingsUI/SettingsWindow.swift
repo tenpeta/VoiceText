@@ -907,21 +907,13 @@ private struct SpeechProviderCard: View {
 private struct SpeechProviderIcon: View {
     let provider: ASRProvider
 
-    private var symbol: String {
-        switch provider {
-        case .doubao: return "flame"
-        case .qwen: return "sparkles"
-        case .tencent: return "cloud"
-        case .xunfei: return "waveform"
-        case .baidu: return "cloud.bolt"
-        case .soniox: return "waveform.path"
-        }
-    }
-
     var body: some View {
-        Image(systemName: symbol)
-            .font(.system(size: 15, weight: .medium))
+        Image("SpeechProvider-\(provider.rawValue)")
+            .renderingMode(.template)
+            .resizable()
+            .scaledToFit()
             .foregroundStyle(Color.indigo)
+            .frame(width: 18, height: 18)
             .frame(width: 32, height: 32)
             .background(Color.indigo.opacity(0.11), in: RoundedRectangle(cornerRadius: 8))
             .accessibilityHidden(true)

@@ -11,3 +11,5 @@ xcuserdata/
 *-output.log
 __pycache__/
 
+# Original service-provider artwork kept for local editing.
+/Resources/ProviderIconSources/
