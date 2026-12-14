@@ -3,6 +3,7 @@ import Carbon
 
 enum InputInstaller {
     static let identifier = "im.voicetext.inputmethod.VoiceText"
+    static let settingsIdentifier = identifier + ".settings"
     static let compatibleIdentifiers = [identifier, "im.voicetext.inputmethod"]
     static var destination: URL { FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Input Methods/VoiceText.app", isDirectory: true) }
 
@@ -20,7 +21,10 @@ enum InputInstaller {
         guard status == noErr else { throw VoiceTextError.message("输入源注册失败（\(status)）。") }
     }
     static func install() throws {
-        let source = Bundle.main.bundleURL.standardizedFileURL
+        let bundle = Bundle.main.bundleURL.standardizedFileURL
+        let source = Bundle.main.bundleIdentifier == settingsIdentifier
+            ? bundle.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            : bundle
         guard source != destination.standardizedFileURL else { try register(); return }
         let manager = FileManager.default
         guard Bundle(url: source)?.bundleIdentifier == identifier else { throw VoiceTextError.message("安装包标识不正确。") }
@@ -58,13 +62,8 @@ enum InputInstaller {
             if hadPrevious { try? manager.moveItem(at: backup, to: destination); try? register() }
             throw error
         }
-        // Registration succeeded: the replaced app is the only rollback copy to retain.
+        // The rollback copy is only needed until registration succeeds.
         do {
-            let previous = updates.appendingPathComponent("Previous.app")
-            if hadPrevious {
-                if manager.fileExists(atPath: previous.path) { try manager.removeItem(at: previous) }
-                try manager.moveItem(at: backup, to: previous)
-            }
             try cleanupUpdates(at: updates)
         } catch { NSLog("VoiceText: 更新已完成，但旧文件清理失败：%@", error.localizedDescription) }
         NSWorkspace.shared.open(destination)
@@ -73,7 +72,7 @@ enum InputInstaller {
         let manager = FileManager.default
         for item in try manager.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) {
             let name = item.lastPathComponent
-            if (name.hasPrefix("Previous-") && name.hasSuffix(".app")) ||
+            if name == "Previous.app" || (name.hasPrefix("Previous-") && name.hasSuffix(".app")) ||
                 (name.hasPrefix("Staging-") && name.hasSuffix(".app")) || name.hasPrefix("InputSourceCache-") {
                 try manager.removeItem(at: item)
             }

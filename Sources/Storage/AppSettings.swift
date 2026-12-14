@@ -1,4 +1,27 @@
 import AppKit
+import Carbon
+
+struct ReadingShortcut: Codable, Equatable {
+    var code: UInt16
+    var modifiers: UInt32
+    var title: String
+
+    static let toggle = Self(code: 15, modifiers: UInt32(optionKey), title: "⌥R")
+    static let stop = Self(code: 15, modifiers: UInt32(optionKey | shiftKey), title: "⌥⇧R")
+}
+
+struct ReadingSettings: Codable, Equatable {
+    var systemVoice = true
+    var workspaceID = ""
+    var useDoubao: Bool?
+    var voiceID: String?
+    var qwenSound: QwenSound?
+
+    var cloudProvider: ASRProvider { useDoubao == true ? .doubao : .qwen }
+    var toggle = ReadingShortcut.toggle
+    var stop = ReadingShortcut.stop
+}
+
 
 enum ThemeMode: String, Codable, CaseIterable { case system, light, dark }
 enum CandidateLayout: String, Codable, CaseIterable { case horizontal, vertical }
@@ -82,6 +105,8 @@ struct SettingsValue: Codable {
     var doubaoLegacyAuth: Bool? = nil
     var doubaoAppID: String? = nil
     var doubaoPolish: Bool? = nil
+    var reading: ReadingSettings?
+    var readSelection: Bool? = nil
     var qwenPolish: Bool? = nil
     var qwenWorkspaceID: String? = nil
     var tencentAppID: String? = nil
@@ -89,9 +114,27 @@ struct SettingsValue: Codable {
     var xunfeiAppID: String? = nil
     var cleanupEnabled = false
     var cleanup = ServiceConfiguration(endpoint: "https://api.openai.com/v1/chat/completions", model: "")
-    var voiceKeyCode: UInt16 = 61 // Right Option
+    // Preserve the stored switch when upgrading from optional global dictation.
+    private var globalVoice: Bool?
+    var voiceEnabled: Bool {
+        get { globalVoice ?? true }
+        set { globalVoice = newValue }
+    }
+    static let defaultVoiceKey: UInt16 = 61 // Right Option
+    var voiceKeyCode = SettingsValue.defaultVoiceKey
     var voiceModifiers: UInt = 0 // Retained to migrate the previous combination shortcuts.
     var voiceKeyName: String? = nil
+    mutating func resetVoiceShortcut() {
+        voiceKeyCode = Self.defaultVoiceKey
+        voiceModifiers = 0
+        voiceKeyName = nil
+    }
+
+    func readingUsesKey(_ code: UInt16) -> Bool {
+        guard let reading else { return false }
+        return [reading.toggle, reading.stop].contains { $0.modifiers == 0 && $0.code == code }
+    }
+
     var asrAccount: String {
         provider == .doubao && doubaoLegacyAuth == true ? "asr.doubao.legacy" : "asr.\(provider.rawValue)"
     }
@@ -107,19 +150,45 @@ struct SettingsValue: Codable {
 
 @MainActor
 final class AppSettings: ObservableObject {
+    private let client: Bool
+    private var receiving = false
+    var onEdit: ((SettingsValue) -> Void)?
+
+    func applyRemote(_ value: SettingsValue) {
+        receiving = true
+        self.value = value
+        receiving = false
+    }
+
     @Published var value: SettingsValue {
         didSet {
-            if let data = try? JSONEncoder().encode(value) { UserDefaults.standard.set(data, forKey: "settings.v1") }
+            if !client, let data = try? JSONEncoder().encode(value) { UserDefaults.standard.set(data, forKey: "settings.v1") }
+            if !receiving { onEdit?(value) }
             NotificationCenter.default.post(name: .voiceTextSettingsChanged, object: nil)
         }
     }
-    init() {
+    init(client: Bool = false) {
+        self.client = client
+        if client { value = SettingsValue(); return }
         if UserDefaults.standard.data(forKey: "settings.v1") == nil,
            let data = UserDefaults.standard.persistentDomain(forName: "im.voicetext.inputmethod")?["settings.v1"] as? Data {
             UserDefaults.standard.set(data, forKey: "settings.v1")
         }
         var loaded = UserDefaults.standard.data(forKey: "settings.v1")
             .flatMap { try? JSONDecoder().decode(SettingsValue.self, from: $0) } ?? SettingsValue()
+        if loaded.reading == nil {
+            var reading = ReadingSettings()
+            if loaded.readSelection == true {
+                reading.systemVoice = false // Legacy reading used Bailian exclusively.
+                reading.workspaceID = loaded.qwenWorkspaceID ?? ""
+                let store = CredentialStore.shared
+                if (try? store.read(QwenReading.account)) == "",
+                   let key = try? store.read("asr.qwen"), !key.isEmpty {
+                    try? store.save(key, account: QwenReading.account)
+                }
+            }
+            loaded.reading = reading
+        }
         loaded.doubao = .preset(.doubao)
         // Update the old default appearance while preserving customized settings.
         if loaded.appearance.fontSize == 18 && loaded.appearance.cornerRadius == 12 &&
@@ -128,7 +197,13 @@ final class AppSettings: ObservableObject {
             loaded.appearance.padding = 4; loaded.appearance.spacing = 2
         }
         if loaded.voiceModifiers != 0 {
-            loaded.voiceKeyCode = 61; loaded.voiceModifiers = 0; loaded.voiceKeyName = nil
+            loaded.resetVoiceShortcut()
+        }
+        // Never register a legacy typing key as a system-wide shortcut.
+        if SingleKeyShortcutTracker.modifierMask(for: loaded.voiceKeyCode) == nil,
+           SingleKeyShortcutTracker.functionName(for: loaded.voiceKeyCode) == nil {
+            loaded.resetVoiceShortcut()
+            if loaded.readingUsesKey(loaded.voiceKeyCode) { loaded.voiceEnabled = false }
         }
         loaded.appearance.applyCandidateBackgroundDefaults()
         value = loaded

@@ -52,7 +52,7 @@ final class InputController: IMKInputController {
         runtime.activeController = self
         if event.type == .flagsChanged {
             if let key = shortcutTracker.releasedKey(for: event) {
-                if key == runtime.settings.value.voiceKeyCode {
+                if runtime.settings.value.voiceEnabled && key == runtime.settings.value.voiceKeyCode {
                     rememberSpotlightForeground()
                     runtime.voice.toggle()
                 }
@@ -61,7 +61,7 @@ final class InputController: IMKInputController {
             return false
         }
         shortcutTracker.reset()
-        if runtime.settings.matchesVoice(event) {
+        if runtime.settings.value.voiceEnabled && runtime.settings.matchesVoice(event) {
             if !event.isARepeat {
                 rememberSpotlightForeground()
                 runtime.voice.toggle()
@@ -195,7 +195,7 @@ final class InputController: IMKInputController {
         let interval = Performance.voice.beginInterval("VoiceCommit")
         defer { Performance.voice.endInterval("VoiceCommit", interval) }
         guard let textClient, let identifier = textClient.bundleIdentifier(),
-              isCurrentInputTarget(), identifier != Bundle.main.bundleIdentifier,
+              isCurrentInputTarget(), identifier != Bundle.main.bundleIdentifier, identifier != InputInstaller.settingsIdentifier,
               InputInstaller.isSelected else { return false }
         finishComposition()
         // Terminal TUIs can receive insertText without exposing their editable buffer to IMK.
@@ -285,6 +285,7 @@ final class InputController: IMKInputController {
                                 ("切换中英文", #selector(toggleLanguage)),
                                 ("切换简繁", #selector(toggleSimplified)),
                                 ("开始 / 结束语音", #selector(toggleVoice))] {
+            if action == #selector(toggleVoice) && !AppRuntime.shared.settings.value.voiceEnabled { continue }
             let item = NSMenuItem(title: title, action: action, keyEquivalent: ""); item.target = self; menu.addItem(item)
         }
         return menu

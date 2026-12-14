@@ -4,6 +4,161 @@ import AppKit
 @testable import VoiceTextCore
 
 final class VoiceTextCoreTests: XCTestCase {
+    @MainActor
+    func testVoicePasteRespectsFocusAndNewCopies() async {
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        board.setString("原文", forType: .string)
+        let skipped = await SelectionCopy.paste("识别", into: board, stillFocused: { false }) { XCTFail() }
+        XCTAssertFalse(skipped)
+        let sent = await SelectionCopy.paste("识别", into: board, stillFocused: { true }) {
+            XCTAssertEqual(board.string(forType: .string), "识别")
+        }
+        XCTAssertTrue(sent)
+        XCTAssertEqual(board.string(forType: .string), "原文")
+        _ = await SelectionCopy.paste("识别", into: board, stillFocused: { true }) {
+            board.clearContents()
+            board.setString("新复制", forType: .string)
+        }
+        XCTAssertEqual(board.string(forType: .string), "新复制")
+    }
+
+    @MainActor
+    func testClipboardFallbackLimits() async throws {
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let large = String(repeating: "a", count: SelectionCopy.byteLimit)
+        for type in [NSPasteboard.PasteboardType.png, .html] {
+            board.clearContents()
+            let item = NSPasteboardItem()
+            item.setString("原文", forType: .string)
+            item.setData(type == .png ? Data([1]) : Data(large.utf8), forType: type)
+            XCTAssertTrue(board.writeObjects([item]))
+            let before = board.changeCount
+            let result = try await SelectionCopy.read(from: board, stillFocused: { true }) { XCTFail() }
+            XCTAssertNil(result)
+            let pasted = await SelectionCopy.paste("语音", into: board, stillFocused: { true }) { XCTFail() }
+            XCTAssertFalse(pasted)
+            XCTAssertEqual(board.changeCount, before)
+        }
+        board.clearContents()
+        board.setString("原文", forType: .string)
+        let result = try await SelectionCopy.read(from: board, stillFocused: { true }) {
+            board.clearContents()
+            board.setString(large + "a", forType: .string)
+        }
+        XCTAssertNil(result)
+        XCTAssertEqual(board.string(forType: .string), "原文")
+    }
+
+    @MainActor
+    func testSelectionCopyOnlyReturnsNewTextAndRestoresClipboard() async throws {
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let original = NSPasteboardItem()
+        original.setString("旧内容", forType: .string)
+        original.setString("<b>旧内容</b>", forType: .html)
+        let token = NSPasteboard.PasteboardType("org.chromium.internal.source-rfh-token")
+        let source = NSPasteboard.PasteboardType("org.chromium.source-url")
+        original.setData(Data([0, 255, 1]), forType: token)
+        original.setString("https://example.com", forType: source)
+        XCTAssertTrue(board.writeObjects([original]))
+        let missing = try await SelectionCopy.read(from: board, stillFocused: { true }) {}
+        XCTAssertNil(missing)
+        let selected = try await SelectionCopy.read(from: board, stillFocused: { true }) {
+            board.clearContents()
+            board.setString("网页选区", forType: .string)
+        }
+        XCTAssertEqual(selected, "网页选区")
+        XCTAssertEqual(board.string(forType: .string), "旧内容")
+        XCTAssertEqual(board.string(forType: .html), "<b>旧内容</b>")
+        XCTAssertEqual(board.data(forType: token), Data([0, 255, 1]))
+        XCTAssertEqual(board.string(forType: source), "https://example.com")
+        let changed = try await SelectionCopy.read(from: board, stillFocused: { true }) {
+            board.clearContents()
+            board.setString("网页选区", forType: .string)
+            board.clearContents()
+            board.setString("其他复制", forType: .string)
+        }
+        XCTAssertNil(changed)
+        XCTAssertEqual(board.string(forType: .string), "其他复制")
+    }
+
+    func testReadingDoesNotPrefetchWhenPausedOrAhead() {
+        XCTAssertFalse(QwenReading.ready(paused: true, queuedFrames: 0))
+        XCTAssertFalse(QwenReading.ready(paused: false, queuedFrames: 4 * QwenReading.sampleRate + 1))
+        XCTAssertTrue(QwenReading.ready(paused: false, queuedFrames: 4 * QwenReading.sampleRate))
+    }
+
+    func testReadingUsesFlashPCMAndSplitsAtSentences() throws {
+        let json = try QwenReading.start(taskID: "read")
+        let object = try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any]
+        let payload = try XCTUnwrap(object?["payload"] as? [String: Any])
+        XCTAssertEqual(payload["model"] as? String, "qwen-audio-3.1-tts-flash")
+        let parameters = try XCTUnwrap(payload["parameters"] as? [String: Any])
+        XCTAssertEqual(parameters["format"] as? String, "pcm")
+        XCTAssertEqual(parameters["sample_rate"] as? Int, QwenReading.sampleRate)
+
+        let sentence = String(repeating: "文", count: 45) + "。"
+        let tail = String(repeating: "👨‍💻", count: 121)
+        var parts = ReadingSegments("  " + sentence + tail + "  ")
+        XCTAssertEqual(parts.next(), sentence)
+        XCTAssertEqual(parts.next(), String(tail.prefix(120)))
+        XCTAssertEqual(parts.next(), "👨‍💻")
+        XCTAssertNil(parts.next())
+        var long = ReadingSegments(String(repeating: "字", count: 10000))
+        XCTAssertEqual(long.next()?.count, 60)
+        XCTAssertEqual(long.next()?.count, 120)
+    }
+
+    func testFlashVoiceOptionsAndLanguageHints() throws {
+        func parameters(_ sound: QwenSound) throws -> [String: Any] {
+            let data = Data(try QwenReading.start(taskID: "test", sound: sound).utf8)
+            let json = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+            let payload = try XCTUnwrap(json?["payload"] as? [String: Any])
+            return try XCTUnwrap(payload["parameters"] as? [String: Any])
+        }
+        XCTAssertEqual(Set(QwenVoice.all.map(\.id)).count, 46)
+        var sound = QwenSound()
+        let defaults = try parameters(sound)
+        XCTAssertEqual(defaults["voice"] as? String, "longanhuan_v3.1")
+        XCTAssertNil(defaults["instruction"])
+        XCTAssertNil(defaults["language_hints"])
+        sound.dialect = .cantonese
+        XCTAssertEqual(try parameters(sound)["language_hints"] as? [String], ["zh-yue"])
+        sound.voiceID = "loongbella_v3.1"
+        sound.rate = 1.15
+        sound.pitch = 0.9
+        sound.volume = 65
+        sound.style = .custom
+        sound.customInstruction = "  语气轻松  "
+        let saved = try JSONDecoder().decode(QwenSound.self, from: JSONEncoder().encode(sound))
+        let values = try parameters(saved)
+        XCTAssertEqual(values["voice"] as? String, "loongbella_v3.1")
+        XCTAssertNil(values["language_hints"])
+        XCTAssertEqual(values["rate"] as? Double, 1.15)
+        XCTAssertEqual(values["pitch"] as? Double, 0.9)
+        XCTAssertEqual(values["volume"] as? Int, 65)
+        XCTAssertEqual(values["instruction"] as? String, "语气轻松")
+    }
+
+    func testDoubaoReadingRequestAndStream() throws {
+        let request = try DoubaoReading.request(key: "test-key", text: "测试第一段")
+        XCTAssertEqual(request.url?.host, "voice.cn-beijing.volces.com")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "X-Api-Key"), "test-key")
+        let body = try JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: Any]
+        XCTAssertEqual(body?["model_id"] as? String, "doubao-seed-tts-3.0")
+        XCTAssertEqual(body?["text"] as? String, "测试第一段")
+        let format = body?["output_format"] as? [String: Any]
+        XCTAssertEqual(format?["sample_rate"] as? Int, 24000)
+        XCTAssertEqual(format?["format"] as? String, "pcm")
+        XCTAssertEqual(try DoubaoReading.parse(#"{"event":"ready"}"#), .metadata)
+        XCTAssertEqual(try DoubaoReading.parse(#"{"event":"audio","audio":"AQI="}"#), .audio(Data([1,2])))
+        XCTAssertEqual(try DoubaoReading.parse(#"{"event":"final","reason":"TTS_STREAM_FINAL_REASON_CLOSED"}"#), .finished)
+        XCTAssertThrowsError(try DoubaoReading.parse(#"{"event":"error"}"#))
+        XCTAssertThrowsError(try DoubaoReading.parse(#"{"event":"final","reason":"failed"}"#))
+    }
+
     func testSingleModifierShortcutsDistinguishSidesAndFireOnlyOnRelease() throws {
         var tracker = SingleKeyShortcutTracker()
         for code: UInt16 in [54, 55, 56, 60, 58, 61, 59, 62, 63] {
@@ -17,6 +172,31 @@ final class VoiceTextCoreTests: XCTestCase {
             XCTAssertNil(tracker.releasedKey(for: down))
             XCTAssertEqual(tracker.releasedKey(for: up), code)
             XCTAssertNil(tracker.releasedKey(for: up))
+        }
+    }
+
+    func testCommandChordDoesNotTriggerReadingOnRelease() throws {
+        func command(_ time: TimeInterval, down: Bool) throws -> NSEvent {
+            try XCTUnwrap(NSEvent.keyEvent(with: .flagsChanged, location: .zero,
+                modifierFlags: NSEvent.ModifierFlags(rawValue: down ? 0x100010 : 0), timestamp: time,
+                windowNumber: 0, context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: 54))
+        }
+        // Idle: the foreground app handles Command-P. Only modifier events arrive.
+        var idle = SingleKeyShortcutTracker()
+        XCTAssertNil(idle.releasedKey(for: try command(1, down: true), keyDownCount: 10))
+        XCTAssertNil(idle.releasedKey(for: try command(3, down: false), keyDownCount: 11))
+        XCTAssertNil(idle.releasedKey(for: try command(4, down: true), keyDownCount: 11))
+        XCTAssertEqual(idle.releasedKey(for: try command(5, down: false), keyDownCount: 11), 54)
+
+        for delayed in [false, true] {
+            var tracker = SingleKeyShortcutTracker()
+            let press = try command(1, down: true)
+            if !delayed { XCTAssertNil(tracker.releasedKey(for: press)) }
+            tracker.consumeHotKey(at: 2) // Carbon handles Command-P without forwarding P.
+            if delayed { XCTAssertNil(tracker.releasedKey(for: press)) }
+            XCTAssertNil(tracker.releasedKey(for: try command(3, down: false)))
+            XCTAssertNil(tracker.releasedKey(for: try command(4, down: true)))
+            XCTAssertEqual(tracker.releasedKey(for: try command(5, down: false)), 54)
         }
     }
 
@@ -98,6 +278,12 @@ final class VoiceTextCoreTests: XCTestCase {
         XCTAssertEqual(try store.read("asr.doubao"), "")
         try store.save("asr-secret", account: "asr.doubao")
         try store.save("cleanup-secret", account: "cleanup")
+        try store.save("dictation", account: "asr.qwen")
+        try store.save("reading", account: QwenReading.account)
+        XCTAssertEqual(try store.read("asr.qwen"), "dictation")
+        try store.save("", account: QwenReading.account)
+        XCTAssertEqual(try store.read(QwenReading.account), "")
+        XCTAssertEqual(try store.read("asr.qwen"), "dictation")
         XCTAssertEqual(try CredentialStore(file: file).read("asr.doubao"), "asr-secret")
         try store.save("", account: "asr.doubao")
         XCTAssertEqual(try store.read("asr.doubao"), "")

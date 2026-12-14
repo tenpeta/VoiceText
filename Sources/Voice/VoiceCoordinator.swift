@@ -1,7 +1,7 @@
 import AppKit
 import AVFoundation
 
-enum VoicePhase: Equatable { case idle, connecting, recording, recognizing, cleaning }
+enum VoicePhase: String, Codable { case idle, connecting, recording, recognizing, cleaning }
 
 actor VoiceAudioSink {
     private let settings: SettingsValue
@@ -107,12 +107,37 @@ final class VoiceCoordinator: ObservableObject {
         if phase == .recording { stop() }
         else if !busy { start(testRecording: testRecording) }
     }
+    private var requestingMicrophone = false
+
+    func requestMicrophone() {
+        guard !requestingMicrophone else { return }
+        requestingMicrophone = true
+        Task {
+            _ = await AVCaptureDevice.requestAccess(for: .audio)
+            requestingMicrophone = false
+            if !busy {
+                hasError = false
+                update(.idle, "", showInSettings: false)
+            } else { didChange?() }
+        }
+    }
+
     func start(testRecording: Bool = false) {
-        guard !busy else { return }
+        guard settings.value.voiceEnabled, !busy else { return }
         needsCopy = false; hasError = false
-        guard AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else {
+        switch AVCaptureDevice.authorizationStatus(for: .audio) {
+        case .authorized: break
+        case .notDetermined:
+            requestMicrophone()
+            return
+        case .restricted:
             hasError = true
-            update(.idle, "请先在设置的语音页启用麦克风权限。"); return
+            update(.idle, "麦克风受系统限制，暂时无法录音。")
+            return
+        default:
+            hasError = true
+            update(.idle, "请在系统设置 → 隐私与安全性 → 麦克风中允许 VoiceText。")
+            return
         }
         let configuration = settings.value
         let key: String

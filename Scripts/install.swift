@@ -62,7 +62,7 @@ do {
     do {
         for item in try manager.contentsOfDirectory(at: updates, includingPropertiesForKeys: nil) {
             let name = item.lastPathComponent
-            if (name.hasPrefix("Previous-") && name.hasSuffix(".app")) ||
+            if name == previous.lastPathComponent || (name.hasPrefix("Previous-") && name.hasSuffix(".app")) ||
                 (name.hasPrefix("Staging-") && name.hasSuffix(".app")) || name.hasPrefix("InputSourceCache-") {
                 try manager.removeItem(at: item)
             }

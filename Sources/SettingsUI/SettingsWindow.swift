@@ -1,4 +1,5 @@
 import AppKit
+import Carbon
 import SwiftUI
 import AVFoundation
 
@@ -36,34 +37,32 @@ private final class SettingsWindow: NSWindow {
 
 @MainActor
 final class SettingsWindowController: NSWindowController, NSWindowDelegate {
-    var onClose: (() -> Void)?
-    init(settings: AppSettings, voice: VoiceCoordinator, engine: RimeEngine) {
+    init(settings: AppSettings, session: SettingsSession) {
         let window = SettingsWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 650),
                               styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         window.title = "VoiceText"; window.minSize = NSSize(width: 760, height: 540)
         window.titlebarAppearsTransparent = true; window.isReleasedWhenClosed = false
-        window.contentViewController = NSHostingController(rootView: SettingsRoot(settings: settings, voice: voice, engine: engine))
+        window.contentViewController = NSHostingController(rootView: SettingsRoot(settings: settings, session: session))
         super.init(window: window); window.delegate = self; window.center()
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
     func windowWillClose(_ notification: Notification) {
         window?.contentViewController = nil
-        onClose?()
+        DispatchQueue.main.async { NSApp.terminate(nil) }
     }
 }
 
 private enum SettingsPage: String, CaseIterable, Identifiable {
-    case input = "输入", appearance = "外观", voice = "语音", history = "历史"
+    case input = "输入", appearance = "外观", voice = "语音", reading = "朗读", history = "历史"
     var id: String { rawValue }
     var icon: String {
-        switch self { case .input: return "keyboard"; case .appearance: return "paintpalette"; case .voice: return "waveform"; case .history: return "clock.arrow.circlepath" }
+        switch self { case .input: return "keyboard"; case .appearance: return "paintpalette"; case .voice: return "waveform"; case .reading: return "speaker.wave.2"; case .history: return "clock.arrow.circlepath" }
     }
 }
 
 private struct SettingsRoot: View {
     @ObservedObject var settings: AppSettings
-    @ObservedObject var voice: VoiceCoordinator
-    @ObservedObject var engine: RimeEngine
+    @ObservedObject var session: SettingsSession
     @State private var page: SettingsPage? = .input
     var body: some View {
         HStack(spacing: 0) {
@@ -81,10 +80,11 @@ private struct SettingsRoot: View {
                 Text((page ?? .input).rawValue).font(.system(size: 27, weight: .semibold))
                     .padding(.horizontal, 28).padding(.top, 28).padding(.bottom, 16)
                 switch page ?? .input {
-                case .input: InputSettings(settings: settings, engine: engine)
+                case .input: InputSettings(settings: settings, engine: session)
                 case .appearance: AppearanceSettingsView(settings: settings)
-                case .voice: VoiceSettings(settings: settings, voice: voice)
-                case .history: HistoryView(history: voice.history, lastText: voice.lastText)
+                case .voice: VoiceSettings(settings: settings, voice: session)
+                case .reading: ReadingSettingsView(settings: settings)
+                case .history: HistoryView(history: session.history, lastText: session.lastText)
                 }
             }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }.tint(.indigo)
@@ -93,7 +93,7 @@ private struct SettingsRoot: View {
 
 private struct InputSettings: View {
     @ObservedObject var settings: AppSettings
-    @ObservedObject var engine: RimeEngine
+    @ObservedObject var engine: SettingsSession
     @State private var message = ""
     var body: some View {
         Form {
@@ -114,21 +114,30 @@ private struct InputSettings: View {
                 Button("打开用户词典目录") { NSWorkspace.shared.open(AppPaths.rime) }
             }
             Section("快捷键") {
-                LabeledContent("开始 / 结束语音") {
-                    ShortcutRecorder(settings: settings).frame(width: 170, height: 28)
-                }
                 LabeledContent("切换中英文", value: "Shift ⇧（左 / 右均可）")
-                Text("按 Esc 取消设置或录音。").font(.caption).foregroundStyle(.secondary)
             }
-            Section("启用输入法") {
+            Section("系统设置") {
                 Text("注册后，在系统键盘设置中添加 VoiceText。").font(.callout)
                 HStack {
                     Button("注册输入法") { do { try InputInstaller.install(); message = "" } catch { message = error.localizedDescription } }
                     Button("打开键盘设置") { InputInstaller.openSystemSettings() }
                 }
                 if !message.isEmpty { Text(message).font(.caption).foregroundStyle(.secondary) }
+                LabeledContent("辅助功能") {
+                    if let allowed = engine.accessibility {
+                        Text(allowed ? "已允许" : "未允许").foregroundStyle(.secondary)
+                    }
+                    Button("打开辅助功能设置") {
+                        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
+                    }
+                }
+                Text("全局听写和选区朗读需要允许 VoiceText 使用辅助功能。").font(.caption).foregroundStyle(.secondary)
             }
         }.formStyle(.grouped)
+            .onAppear { engine.refreshPermissions() }
+            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+                engine.refreshPermissions()
+            }
     }
 
     private func scriptButton(_ title: String, simplified: Bool) -> some View {
@@ -153,15 +162,29 @@ private struct InputSettings: View {
     }
 }
 
-private struct ShortcutRecorder: NSViewRepresentable {
-    @ObservedObject var settings: AppSettings
+private protocol ShortcutButtonView: NSViewRepresentable where NSViewType == ShortcutRecorderButton {}
+
+@MainActor private extension ShortcutButtonView {
+    func shortcutSize() -> some View {
+        // Let the label set the row height while keeping the full button clickable.
+        Color.clear.frame(width: 175, height: 16).overlay { self.frame(height: 22) }
+    }
 
     func makeNSView(context: Context) -> ShortcutRecorderButton {
         let button = ShortcutRecorderButton()
         button.bezelStyle = .rounded
+        button.controlSize = .small
         button.focusRingType = .none
         return button
     }
+
+    static func dismantleNSView(_ button: ShortcutRecorderButton, coordinator: ()) {
+        if button.listening { SettingsSession.shared.recordShortcut(false) }
+    }
+}
+
+private struct ShortcutRecorder: ShortcutButtonView {
+    @ObservedObject var settings: AppSettings
 
     func updateNSView(_ button: ShortcutRecorderButton, context: Context) {
         button.savedTitle = SingleKeyShortcutTracker.name(for: settings.value.voiceKeyCode)
@@ -177,6 +200,7 @@ private struct ShortcutRecorder: NSViewRepresentable {
 
 private final class ShortcutRecorderButton: NSButton {
     var savedTitle = ""
+    var onCombination: ((ReadingShortcut) -> Bool)?
     var onCapture: ((UInt16, String) -> Void)?
     private(set) var listening = false
     private var tracker = SingleKeyShortcutTracker()
@@ -184,7 +208,11 @@ private final class ShortcutRecorderButton: NSButton {
 
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
-        tracker.reset(); listening = true; title = "请按一个键…"
+        tracker.reset(); listening = true
+        SettingsSession.shared.recordShortcut(true)
+        if onCombination != nil {
+            title = "请按快捷键…"
+        } else { title = "请按一个键…" }
     }
 
     override func resignFirstResponder() -> Bool {
@@ -199,12 +227,40 @@ private final class ShortcutRecorderButton: NSButton {
             window?.makeFirstResponder(nil)
             return
         }
-        guard !event.isARepeat,
-              event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty else {
-            title = "请单独按一个键"; return
+        if let onCombination {
+            guard !event.isARepeat else { return }
+            let flags = event.modifierFlags
+            let key = event.characters(byApplyingModifiers: [])?.uppercased() ?? ""
+            let function = SingleKeyShortcutTracker.functionName(for: event.keyCode)
+            guard function != nil || (!flags.intersection([.control, .option, .command]).isEmpty && !key.isEmpty) else {
+                title = "请用修饰键或 F 键"; return
+            }
+            var title = ""
+            var mask: UInt32 = 0
+            for (flag, bit, symbol) in [(NSEvent.ModifierFlags.control, controlKey, "⌃"),
+                                        (.option, optionKey, "⌥"), (.shift, shiftKey, "⇧"), (.command, cmdKey, "⌘")] where flags.contains(flag) {
+                mask |= UInt32(bit)
+                title += symbol
+            }
+            title += function ?? SingleKeyShortcutTracker.name(for: event.keyCode) ?? key
+            guard onCombination(ReadingShortcut(code: event.keyCode, modifiers: mask, title: title)) else {
+                self.title = "快捷键重复"; return
+            }
+            savedTitle = title
+            window?.makeFirstResponder(nil)
+            return
         }
-        save(event.keyCode, name: SingleKeyShortcutTracker.name(for: event.keyCode)
-             ?? event.charactersIgnoringModifiers?.uppercased() ?? "按键 \(event.keyCode)")
+        guard !event.isARepeat,
+              event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty,
+              let name = SingleKeyShortcutTracker.functionName(for: event.keyCode) else {
+            title = "请用修饰键或 F 键"; return
+        }
+        save(event.keyCode, name: name)
+    }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if listening && onCombination != nil && event.type == .keyDown { keyDown(with: event); return true }
+        return super.performKeyEquivalent(with: event)
     }
 
     override func flagsChanged(with event: NSEvent) {
@@ -216,13 +272,26 @@ private final class ShortcutRecorderButton: NSButton {
     }
 
     private func save(_ code: UInt16, name: String) {
-        listening = false; tracker.reset()
+        if let onCombination {
+            guard onCombination(ReadingShortcut(code: code, modifiers: 0, title: name)) else {
+                title = "快捷键重复"; return
+            }
+            savedTitle = name
+            window?.makeFirstResponder(nil)
+            return
+        }
+        let settings = SettingsSession.shared.settings.value
+        if settings.readingUsesKey(code) {
+            title = "该键已用于朗读"; return
+        }
+        stopRecording()
         savedTitle = name; title = name + " · 点击设置"
         onCapture?(code, name)
         window?.makeFirstResponder(nil)
     }
 
     private func stopRecording() {
+        if listening { SettingsSession.shared.recordShortcut(false) }
         listening = false; tracker.reset(); title = savedTitle + " · 点击设置"
     }
 }
@@ -542,9 +611,9 @@ private struct VocabularyTagLayout: Layout {
 
 private struct VoiceSettings: View {
     @ObservedObject var settings: AppSettings
-    @ObservedObject var voice: VoiceCoordinator
+    @ObservedObject var voice: SettingsSession
     @State private var showingProviderSheet = false
-    @State private var inspectedProvider: ASRProvider?
+    @State private var inspectedProvider: ProviderChoice?
     @State private var asrKey = ""
     @State private var xunfeiAPIKey = ""
     @State private var cleanupKey = ""
@@ -553,37 +622,54 @@ private struct VoiceSettings: View {
     @State private var connectionError: String?
     @State private var asrMessage: String?
     @State private var message = ""
-    @State private var permission = AVCaptureDevice.authorizationStatus(for: .audio)
-    private let providerColumns = Array(repeating: GridItem(.flexible(), spacing: 10), count: 2)
 
     var body: some View {
         Form {
+            Section("语音输入") {
+                Toggle("启用语音输入", isOn: $settings.value.voiceEnabled)
+            }
             Section("语音识别") {
-                HStack(spacing: 12) {
-                    SpeechProviderCard(provider: settings.value.provider, selected: true) {
-                        openProviderSheet(for: settings.value.provider)
-                    }
-                    Button("更多...") {
-                        openProviderSheet()
-                    }
-                    .fixedSize()
-                    .accessibilityLabel("更多服务商")
+                ProviderRow(current: .cloud(settings.value.provider), open: openProviderSheet)
+            }
+            Section("快捷键") {
+                LabeledContent("开始 / 结束语音") {
+                    ShortcutRecorder(settings: settings).shortcutSize()
                 }
+                let conflict = settings.value.readingUsesKey(SettingsValue.defaultVoiceKey)
+                Button("恢复默认") { settings.value.resetVoiceShortcut() }
+                    .disabled(conflict)
+                    .help(conflict ? "右 Option 已用于朗读，请先修改朗读快捷键。" : "恢复为右 Option")
+                Text("按 Esc 取消设置或录音。").font(.caption).foregroundStyle(.secondary)
             }
             SpeechVocabularySettings(text: Binding(get: { settings.value.speechHotwords ?? "" },
                                                    set: { settings.value.speechHotwords = $0 }),
                                      provider: settings.value.provider)
             Section("麦克风与录音测试") {
                 HStack {
-                    Label(permission == .authorized ? "麦克风已授权" : "需要麦克风授权", systemImage: permission == .authorized ? "checkmark.circle.fill" : "mic")
-                    Spacer()
-                    Button("启用麦克风") { Task { _ = await AVCaptureDevice.requestAccess(for: .audio); permission = AVCaptureDevice.authorizationStatus(for: .audio); if permission == .denied { message = "请在系统设置 → 隐私与安全性 → 麦克风中允许 VoiceText。" } } }
+                    switch voice.microphone {
+                    case .authorized:
+                        Label("麦克风已授权", systemImage: "checkmark.circle.fill")
+                    case .denied:
+                        Label("未允许 VoiceText 使用麦克风", systemImage: "mic.slash")
+                        Spacer()
+                        Button("打开麦克风设置") {
+                            NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone")!)
+                        }
+                    case .restricted:
+                        Label("麦克风受系统限制", systemImage: "mic.slash")
+                    case .notDetermined:
+                        Label("需要麦克风授权", systemImage: "mic")
+                        Spacer()
+                        Button("启用麦克风") { voice.requestMicrophone() }
+                    default:
+                        Text("正在检查麦克风权限…")
+                    }
                 }
                 HStack {
-                    Button(voice.phase == .recording ? "结束录音" : "测试录音") { voice.toggle(testRecording: true) }.disabled(testingConnection || (voice.busy && voice.phase != .recording))
+                    Button(voice.phase == .recording ? "结束录音" : "测试录音") { voice.toggleTest() }.disabled(!settings.value.voiceEnabled || testingConnection || (voice.busy && voice.phase != .recording))
                     if voice.canCancel { Button("取消") { voice.cancel() } }
                     if voice.busy { ProgressView().controlSize(.small) }
-                    if voice.showsStatusInSettings && !voice.status.isEmpty { Text(voice.status).font(.caption).foregroundStyle(.secondary) }
+                    if !voice.status.isEmpty { Text(voice.status).font(.caption).foregroundStyle(.secondary) }
                 }
             }
             Section("文本整理") {
@@ -599,8 +685,9 @@ private struct VoiceSettings: View {
             if !message.isEmpty { Text(message).font(.caption).foregroundStyle(.secondary) }
         }.formStyle(.grouped)
             .sheet(isPresented: $showingProviderSheet) { providerSheet }
+            .onAppear { voice.refreshPermissions() }
             .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-                permission = AVCaptureDevice.authorizationStatus(for: .audio)
+                voice.refreshPermissions()
             }
             .onChange(of: connectionInputs) { resetConnectionResult() }
             .onChange(of: asrAccount, initial: true) {
@@ -626,82 +713,18 @@ private struct VoiceSettings: View {
             }
     }
 
-    private func openProviderSheet(for provider: ASRProvider? = nil) {
+    private func openProviderSheet(_ provider: ProviderChoice?) {
         inspectedProvider = provider
         showingProviderSheet = true
     }
 
     private var providerSheet: some View {
-        let providerListTitle = "模型 API 服务商"
-        return VStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: 16) {
-                if let provider = inspectedProvider {
-                    Button {
-                        inspectedProvider = nil
-                    } label: {
-                        Label(providerListTitle, systemImage: "chevron.left")
-                    }
-                    .buttonStyle(.borderless)
-                    .foregroundStyle(Color.indigo)
-
-                    HStack(spacing: 10) {
-                        SpeechProviderIcon(provider: provider)
-                        providerSheetTitle(provider.title)
-                    }
-                } else {
-                    providerSheetTitle(providerListTitle)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 20)
-            .padding(.top, 20)
-
-            if let provider = inspectedProvider {
-                providerSettings(for: provider)
-            } else {
-                providerList
-            }
-
-            Divider()
-            HStack(spacing: 8) {
-                Spacer()
-                Button(inspectedProvider == settings.value.provider ? "完成" : "关闭") {
-                    showingProviderSheet = false
-                }
-                .keyboardShortcut(.cancelAction)
-
-                if let provider = inspectedProvider, provider != settings.value.provider {
-                    Button("使用此服务商") {
-                        settings.value.provider = provider
-                        showingProviderSheet = false
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(voice.busy || testingConnection)
-                }
-            }
-            .padding(16)
-        }
-        .frame(width: 540, height: 470)
-        .tint(.indigo)
-    }
-
-    private func providerSheetTitle(_ title: String) -> some View {
-        Text(title)
-            .font(.title2.weight(.semibold))
-            .accessibilityAddTraits(.isHeader)
-    }
-
-    private var providerList: some View {
-        ScrollView {
-            LazyVGrid(columns: providerColumns, spacing: 10) {
-                ForEach(ASRProvider.allCases) { provider in
-                    let selected = provider == settings.value.provider
-                    SpeechProviderCard(provider: provider, selected: selected) {
-                        inspectedProvider = provider
-                    }
-                }
-            }
-            .padding(20)
+        ProviderSheet(providers: ASRProvider.allCases.map(ProviderChoice.cloud),
+                      current: .cloud(settings.value.provider), inspectedProvider: $inspectedProvider,
+                      busy: voice.busy || testingConnection, select: { choice in
+            if let provider = choice.provider { settings.value.provider = provider }
+        }) { choice in
+            if let provider = choice.provider { providerSettings(for: provider) }
         }
     }
 
@@ -775,7 +798,7 @@ private struct VoiceSettings: View {
 
     private var providerConfiguration: SettingsValue {
         var configuration = settings.value
-        if let inspectedProvider { configuration.provider = inspectedProvider }
+        if let provider = inspectedProvider?.provider { configuration.provider = provider }
         return configuration
     }
 
@@ -859,8 +882,129 @@ private struct VoiceSettings: View {
     }
 }
 
+private enum ProviderChoice: Hashable {
+    case cloud(ASRProvider)
+    case system
+
+    var provider: ASRProvider? {
+        if case .cloud(let provider) = self { return provider }
+        return nil
+    }
+
+    var title: String { provider?.title ?? "macOS 系统" }
+
+    @ViewBuilder var icon: some View {
+        if let provider { SpeechProviderIcon(provider: provider) }
+        else { Image(systemName: "apple.logo").font(.title2).foregroundStyle(.indigo).frame(width: 32, height: 32) }
+    }
+}
+
+private struct ProviderRow: View {
+    let current: ProviderChoice
+    let open: (ProviderChoice?) -> Void
+
+    var body: some View {
+        HStack(spacing: 12) {
+            SpeechProviderCard(provider: current, selected: true) {
+                open(current)
+            }
+            Button("更多...") {
+                open(nil)
+            }
+            .fixedSize()
+            .accessibilityLabel("更多服务商")
+        }
+    }
+}
+
+private struct ProviderSheet<Detail: View>: View {
+    let providers: [ProviderChoice]
+    let current: ProviderChoice
+    @Binding var inspectedProvider: ProviderChoice?
+    let busy: Bool
+    let select: (ProviderChoice) -> Void
+    @ViewBuilder let detail: (ProviderChoice) -> Detail
+    @Environment(\.dismiss) private var dismiss
+    private let providerColumns = Array(repeating: GridItem(.flexible(), spacing: 10), count: 2)
+
+    var body: some View {
+        let providerListTitle = "模型 API 服务商"
+        return VStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 16) {
+                if let provider = inspectedProvider {
+                    Button {
+                        inspectedProvider = nil
+                    } label: {
+                        Label(providerListTitle, systemImage: "chevron.left")
+                    }
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(Color.indigo)
+
+                    HStack(spacing: 10) {
+                        provider.icon
+                        providerSheetTitle(provider.title)
+                    }
+                } else {
+                    providerSheetTitle(providerListTitle)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 20)
+            .padding(.top, 20)
+
+            if let provider = inspectedProvider {
+                detail(provider)
+            } else {
+                providerList
+            }
+
+            Divider()
+            HStack(spacing: 8) {
+                Spacer()
+                Button(inspectedProvider == current ? "完成" : "关闭") {
+                    dismiss()
+                }
+                .keyboardShortcut(.cancelAction)
+
+                if let provider = inspectedProvider, provider != current {
+                    Button("使用此服务商") {
+                        select(provider)
+                        dismiss()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(busy)
+                }
+            }
+            .padding(16)
+        }
+        .frame(width: 540, height: 470)
+        .tint(.indigo)
+    }
+
+    private func providerSheetTitle(_ title: String) -> some View {
+        Text(title)
+            .font(.title2.weight(.semibold))
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    private var providerList: some View {
+        ScrollView {
+            LazyVGrid(columns: providerColumns, spacing: 10) {
+                ForEach(providers, id: \.self) { provider in
+                    let selected = provider == current
+                    SpeechProviderCard(provider: provider, selected: selected) {
+                        inspectedProvider = provider
+                    }
+                }
+            }
+            .padding(20)
+        }
+    }
+
+}
+
 private struct SpeechProviderCard: View {
-    let provider: ASRProvider
+    let provider: ProviderChoice
     let selected: Bool
     let action: () -> Void
     @Environment(\.isEnabled) private var isEnabled
@@ -870,14 +1014,30 @@ private struct SpeechProviderCard: View {
         let shape = RoundedRectangle(cornerRadius: 12)
         Button(action: action) {
             HStack(spacing: 10) {
-                SpeechProviderIcon(provider: provider)
+                provider.icon
                 Text(provider.title)
                     .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(.primary)
                 Spacer(minLength: 4)
-                Image(systemName: selected ? "checkmark.circle.fill" : "chevron.right")
-                    .font(.system(size: selected ? 14 : 10, weight: .semibold))
-                    .foregroundStyle(selected ? Color.indigo : Color.secondary)
+            }
+            .padding(.trailing, 26)
+            .overlay(alignment: .trailing) {
+                Group {
+                    if selected {
+                        Image(systemName: "checkmark.circle.fill")
+                            .resizable()
+                            .scaledToFit()
+                            .fontWeight(.semibold)
+                            .foregroundStyle(Color.indigo)
+                            .frame(width: 14, height: 14)
+                    } else {
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .frame(width: 16, height: 16)
+                .allowsHitTesting(false)
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 10)
@@ -979,4 +1139,193 @@ private struct HistoryView: View {
         catch { self.error = error.localizedDescription }
     }
     private func copy(_ text: String) { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(text, forType: .string) }
+}
+
+private struct ReadingShortcutRecorder: ShortcutButtonView {
+    @Binding var shortcut: ReadingShortcut
+    let other: ReadingShortcut
+
+    func updateNSView(_ button: ShortcutRecorderButton, context: Context) {
+        button.savedTitle = shortcut.title
+        button.onCombination = { value in
+            guard value.modifiers != 0 || value.code != SettingsSession.shared.settings.value.voiceKeyCode else { return false }
+            guard other.code != value.code || other.modifiers != value.modifiers else { return false }
+            shortcut = value
+            return true
+        }
+        if !button.listening { button.title = shortcut.title + " · 点击设置" }
+    }
+}
+
+private struct ReadingSettingsView: View {
+    @ObservedObject var settings: AppSettings
+    @State private var showingProviderSheet = false
+    @State private var inspectedProvider: ProviderChoice?
+
+    private var current: ProviderChoice {
+        options.wrappedValue.systemVoice ? .system : .cloud(options.wrappedValue.cloudProvider)
+    }
+
+    private var options: Binding<ReadingSettings> {
+        Binding(get: { settings.value.reading ?? ReadingSettings() }, set: { settings.value.reading = $0 })
+    }
+
+    var body: some View {
+        Form {
+            Section("选区朗读") {
+                Toggle("启用选区朗读", isOn: Binding(get: { settings.value.readSelection == true },
+                                                  set: { settings.value.readSelection = $0 }))
+            }
+            Section("语音合成") {
+                ProviderRow(current: current) { choice in
+                    inspectedProvider = choice
+                    showingProviderSheet = true
+                }
+            }
+            Section("快捷键") {
+                LabeledContent("开始 / 暂停 / 继续朗读") {
+                    ReadingShortcutRecorder(shortcut: options.toggle, other: options.wrappedValue.stop).shortcutSize()
+                }
+                LabeledContent("终止朗读") {
+                    ReadingShortcutRecorder(shortcut: options.stop, other: options.wrappedValue.toggle).shortcutSize()
+                }
+                Button("恢复默认") {
+                    var value = options.wrappedValue
+                    value.toggle = .toggle
+                    value.stop = .stop
+                    options.wrappedValue = value
+                }
+            }
+            if current == .cloud(.qwen) {
+                QwenSoundSettings(options: options, showingProviderSheet: showingProviderSheet)
+            }
+        }
+        .formStyle(.grouped)
+        .sheet(isPresented: $showingProviderSheet) {
+            ProviderSheet(providers: [.system, .cloud(.doubao), .cloud(.qwen)],
+                          current: current, inspectedProvider: $inspectedProvider,
+                          busy: false, select: { choice in
+                var value = options.wrappedValue
+                value.systemVoice = choice == .system
+                if let provider = choice.provider { value.useDoubao = provider == .doubao }
+                options.wrappedValue = value
+            }) { choice in
+                if let provider = choice.provider {
+                    CloudReadingSettings(provider: provider, options: options).id(provider)
+                } else {
+                    SystemReadingSettings(voiceID: options.voiceID)
+                }
+            }
+        }
+    }
+}
+
+private struct SystemReadingSettings: View {
+    @Binding var voiceID: String?
+    @State private var voices = SystemVoices.available()
+    @State private var preview = AVSpeechSynthesizer()
+
+    var body: some View {
+        Form {
+            Section {
+                Picker("声音", selection: $voiceID) {
+                    Text("自动 · 优先优质普通话").tag(String?.none)
+                    ForEach(voices, id: \.identifier) { voice in
+                        Text(SystemVoices.title(voice)).tag(Optional(voice.identifier))
+                    }
+                }
+                Button("试听") {
+                    preview.stopSpeaking(at: .immediate)
+                    let utterance = AVSpeechUtterance(string: "你好，这是选区朗读的声音。今天的天气很好，我们去散步吧。")
+                    utterance.voice = SystemVoices.resolve(voiceID)
+                    preview.speak(utterance)
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .onAppear {
+            if !voices.contains(where: { $0.identifier == voiceID }) { voiceID = nil }
+        }
+        .onDisappear { preview.stopSpeaking(at: .immediate) }
+    }
+}
+
+private struct CloudReadingSettings: View {
+    let provider: ASRProvider
+    @Binding var options: ReadingSettings
+    @State private var key = ""
+    @State private var message = ""
+    @State private var passed = false
+    @State private var test: Task<Void, Never>?
+    @State private var confirmRemoval = false
+    private var account: String { provider == .qwen ? QwenReading.account : DoubaoReading.account }
+
+    var body: some View {
+        Form {
+            Section {
+                LabeledContent("模型名称", value: provider == .qwen ? "千问语音合成 3.1 Flash" : "豆包语音合成 3.0")
+                LabeledContent("模型 ID", value: provider == .qwen ? QwenReading.model : DoubaoReading.model)
+                if provider == .qwen {
+                    LabeledContent("地域", value: "华北2（北京）")
+                    TextField("业务空间 ID", text: $options.workspaceID)
+                }
+                SecureField("API Key", text: $key)
+                HStack {
+                    Button("保存密钥") {
+                        if secret.isEmpty { confirmRemoval = true }
+                        else { save(secret) }
+                    }
+                    Button(test == nil ? "测试连接" : "连接中…") { testConnection() }
+                        .help("使用已保存的密钥合成并播放“你好”，可能产生费用")
+                    if passed {
+                        Image(systemName: "checkmark.circle.fill").foregroundStyle(.secondary)
+                            .help("连接测试通过").accessibilityLabel("连接测试通过")
+                    }
+                }
+                if !message.isEmpty { Text(message).font(.caption).foregroundStyle(.secondary) }
+            }
+            .disabled(test != nil)
+        }
+        .formStyle(.grouped)
+        .onAppear {
+            do { key = try CredentialStore.shared.read(account) }
+            catch { message = error.localizedDescription }
+        }
+        .onDisappear { test?.cancel() }
+        .onChange(of: key) { passed = false }
+        .onChange(of: options.workspaceID) { passed = false }
+        .confirmationDialog("确定删除已保存的密钥？", isPresented: $confirmRemoval, titleVisibility: .visible) {
+            Button("删除密钥", role: .destructive) { save("") }
+            Button("取消", role: .cancel) {}
+        }
+    }
+
+    private var secret: String { key.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    private func save(_ value: String) {
+        passed = false
+        do {
+            try CredentialStore.shared.save(value, account: account)
+            message = value.isEmpty ? "已删除密钥。" : "已保存到本机。"
+        } catch { message = error.localizedDescription }
+    }
+
+    private func testConnection() {
+        passed = false
+        message = ""
+        var configuration = options
+        configuration.useDoubao = provider == .doubao
+        test = Task { @MainActor in
+            defer { test = nil }
+            do {
+                guard !secret.isEmpty, try CredentialStore.shared.read(account) == secret else {
+                    message = "请先填写并保存密钥，再测试连接。"
+                    return
+                }
+                let service = try ReadingPlayback.Service.configured(configuration)
+                try await ReadingPlayback().play("你好", service: service)
+                passed = true
+            } catch { if !Task.isCancelled { message = error.localizedDescription } }
+        }
+    }
 }

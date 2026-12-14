@@ -2,7 +2,8 @@
 import AppKit
 import Darwin
 
-let apps = NSRunningApplication.runningApplications(withBundleIdentifier: "im.voicetext.inputmethod.VoiceText")
+let host = "im.voicetext.inputmethod.VoiceText"
+let apps = [host, host + ".settings"].flatMap { NSRunningApplication.runningApplications(withBundleIdentifier: $0) }
 guard !apps.isEmpty else { print("VoiceText 未运行。"); exit(1) }
 for app in apps {
     var usage = rusage_info_v4()
@@ -12,6 +13,6 @@ for app in apps {
         }
     }
     guard status == 0 else { print("无法读取 PID \(app.processIdentifier) 的内存（\(errno)）。"); continue }
-    print(String(format: "PID %d phys_footprint %.2f MiB, resident %.2f MiB", app.processIdentifier,
+    print(app.executableURL?.lastPathComponent ?? "VoiceText", String(format: "PID %d phys_footprint %.2f MiB, resident %.2f MiB", app.processIdentifier,
                  Double(usage.ri_phys_footprint) / 1048576, Double(usage.ri_resident_size) / 1048576))
 }

@@ -2,15 +2,23 @@ import AppKit
 
 /// A modifier shortcut fires on release, only when it was pressed on its own.
 struct SingleKeyShortcutTracker {
-    private var pending: UInt16?
+    private var pending: (code: UInt16, keyDownCount: UInt32)?
+    private var consumedThrough: TimeInterval = -1
+
+    mutating func consumeHotKey(at timestamp: TimeInterval) {
+        pending = nil
+        consumedThrough = timestamp
+    }
 
     mutating func reset() { pending = nil }
 
     mutating func cancelShift() {
-        if pending == 56 || pending == 60 { reset() }
+        if pending?.code == 56 || pending?.code == 60 { reset() }
     }
 
-    mutating func releasedKey(for event: NSEvent) -> UInt16? {
+    mutating func releasedKey(for event: NSEvent, keyDownCount: UInt32 = 0) -> UInt16? {
+        // A global monitor may deliver the modifier press after Carbon's callback.
+        guard event.timestamp > consumedThrough else { return nil }
         guard event.type == .flagsChanged else { reset(); return nil }
         guard let mask = Self.modifierMask(for: event.keyCode) else { reset(); return nil }
         // InputMethodKit can omit device-dependent bits. The event key code
@@ -20,12 +28,15 @@ struct SingleKeyShortcutTracker {
             ? event.modifierFlags.rawValue & mask != 0
             : event.modifierFlags.contains(Self.modifierFamily(for: event.keyCode))
         if pressed {
-            pending = Self.hasOtherModifiers(event.modifierFlags, except: event.keyCode) ? nil : event.keyCode
+            pending = Self.hasOtherModifiers(event.modifierFlags, except: event.keyCode) ? nil : (event.keyCode, keyDownCount)
             return nil
         }
         let key = pending
         pending = nil
-        return key == event.keyCode && !Self.hasOtherModifiers(event.modifierFlags, except: event.keyCode) ? key : nil
+        // The foreground app may handle a shortcut without forwarding its keyDown.
+        guard let key, key.code == event.keyCode, key.keyDownCount == keyDownCount,
+              !Self.hasOtherModifiers(event.modifierFlags, except: key.code) else { return nil }
+        return key.code
     }
 
     // Device-dependent flags identify each physical side even when both sides are held.
@@ -59,6 +70,11 @@ struct SingleKeyShortcutTracker {
         case 59, 62: return .control
         default: return .function
         }
+    }
+
+    private static let functionKeys: [UInt16] = [122, 120, 99, 118, 96, 97, 98, 100, 101, 109, 103, 111, 105, 107, 113, 106, 64, 79, 80, 90]
+    static func functionName(for code: UInt16) -> String? {
+        functionKeys.firstIndex(of: code).map { "F\($0 + 1)" }
     }
 
     static func name(for code: UInt16) -> String? {

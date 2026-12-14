@@ -4,25 +4,33 @@ import InputMethodKit
 @main
 enum VoiceTextApp {
     @MainActor static func main() {
-        if CommandLine.arguments.contains("--register") {
+        let settingsOnly = Bundle.main.bundleIdentifier == InputInstaller.settingsIdentifier
+        if settingsOnly && !CommandLine.arguments.contains("--settings-ui") { return }
+        if !settingsOnly && CommandLine.arguments.contains("--register") {
             do { try InputInstaller.register(Bundle.main.bundleURL); print("VoiceText 输入源已注册。") }
             catch { fputs("\(error.localizedDescription)\n", stderr); exit(1) }
             return
         }
-        guard let connectionName = Bundle.main.object(forInfoDictionaryKey: "InputMethodConnectionName") as? String,
-              let server = IMKServer(name: connectionName, bundleIdentifier: Bundle.main.bundleIdentifier) else {
-            NSLog("VoiceText: 无法建立输入法服务连接。")
-            exit(1)
+        let server: IMKServer?
+        if settingsOnly {
+            server = nil
+        } else {
+            guard let connectionName = Bundle.main.object(forInfoDictionaryKey: "InputMethodConnectionName") as? String,
+                  let inputServer = IMKServer(name: connectionName, bundleIdentifier: Bundle.main.bundleIdentifier) else {
+                NSLog("VoiceText: 无法建立输入法服务连接。")
+                exit(1)
+            }
+            server = inputServer
         }
         let app = NSApplication.shared
-        let delegate = ApplicationDelegate()
+        let delegate = ApplicationDelegate(settingsOnly: settingsOnly)
         app.delegate = delegate
-        app.setActivationPolicy(.accessory)
+        app.setActivationPolicy(settingsOnly ? .regular : .accessory)
         let menu = NSMenu()
         let application = NSMenuItem(); let submenu = NSMenu()
         let preferences = NSMenuItem(title: "设置…", action: #selector(ApplicationDelegate.openPreferences), keyEquivalent: ",")
         preferences.target = delegate; submenu.addItem(preferences); submenu.addItem(.separator())
-        submenu.addItem(withTitle: "退出 VoiceText", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        submenu.addItem(withTitle: settingsOnly ? "关闭设置窗口" : "退出 VoiceText", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         application.submenu = submenu; menu.addItem(application)
         let edit = NSMenuItem(title: "编辑", action: nil, keyEquivalent: "")
         edit.submenu = NSMenu(title: "编辑")
