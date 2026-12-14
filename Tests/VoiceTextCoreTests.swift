@@ -35,7 +35,7 @@ final class VoiceTextCoreTests: XCTestCase {
             item.setData(type == .png ? Data([1]) : Data(large.utf8), forType: type)
             XCTAssertTrue(board.writeObjects([item]))
             let before = board.changeCount
-            let result = try await SelectionCopy.read(from: board, stillFocused: { true }) { XCTFail() }
+            let result = try await SelectionCopy.read(from: board, selection: CFRange(location: 0, length: 4), stillFocused: { true }) { XCTFail() }
             XCTAssertNil(result)
             let pasted = await SelectionCopy.paste("语音", into: board, stillFocused: { true }) { XCTFail() }
             XCTAssertFalse(pasted)
@@ -43,7 +43,7 @@ final class VoiceTextCoreTests: XCTestCase {
         }
         board.clearContents()
         board.setString("原文", forType: .string)
-        let result = try await SelectionCopy.read(from: board, stillFocused: { true }) {
+        let result = try await SelectionCopy.read(from: board, selection: CFRange(location: 0, length: 4), stillFocused: { true }) {
             board.clearContents()
             board.setString(large + "a", forType: .string)
         }
@@ -65,9 +65,19 @@ final class VoiceTextCoreTests: XCTestCase {
         original.setData(Data([0, 255, 1]), forType: token)
         original.setString("https://example.com", forType: source)
         XCTAssertTrue(board.writeObjects([original]))
-        let missing = try await SelectionCopy.read(from: board, stillFocused: { true }) {}
+        let before = board.changeCount
+        let empty = try await SelectionCopy.read(from: board, selection: CFRange(location: 3, length: 0),
+                                                 stillFocused: { true }) { XCTFail("空选区不应触发复制") }
+        XCTAssertNil(empty)
+        XCTAssertEqual(board.changeCount, before)
+        let missing = try await SelectionCopy.read(from: board, selection: nil, stillFocused: { true }) {}
         XCTAssertNil(missing)
-        let selected = try await SelectionCopy.read(from: board, stillFocused: { true }) {
+        let rewritten = try await SelectionCopy.read(from: board, selection: nil, stillFocused: { true }) {
+            board.clearContents()
+            board.setString("旧内容", forType: .string)
+        }
+        XCTAssertNil(rewritten)
+        let selected = try await SelectionCopy.read(from: board, selection: nil, stillFocused: { true }) {
             board.clearContents()
             board.setString("网页选区", forType: .string)
         }
@@ -77,7 +87,7 @@ final class VoiceTextCoreTests: XCTestCase {
         XCTAssertEqual(board.data(forType: custom), Data([1, 0, 255]))
         XCTAssertEqual(board.data(forType: token), Data([0, 255, 1]))
         XCTAssertEqual(board.string(forType: source), "https://example.com")
-        let changed = try await SelectionCopy.read(from: board, stillFocused: { true }) {
+        let changed = try await SelectionCopy.read(from: board, selection: CFRange(location: 0, length: 4), stillFocused: { true }) {
             board.clearContents()
             board.setString("网页选区", forType: .string)
             board.clearContents()

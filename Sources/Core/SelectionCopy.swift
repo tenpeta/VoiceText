@@ -55,10 +55,15 @@ enum SelectionCopy {
         return written
     }
 
-    static func read(from board: NSPasteboard, stillFocused: () -> Bool,
+    static func read(from board: NSPasteboard, selection: CFRange?, stillFocused: () -> Bool,
                      copy: () -> Void) async throws -> String? {
+        // Some editors copy the current line even with just a caret.
+        if let selection, selection.location < 0 || selection.length <= 0 { return nil }
         let before = board.changeCount
         guard let previous = snapshot(board) else { return nil }
+        // Browsers may omit AXSelectedTextRange. A rewrite of the old text
+        // alone is not evidence of a selection in that case.
+        let oldText = previous.first?.string(forType: .string)
         try Task.checkCancellation()
         guard stillFocused(), board.changeCount == before else { return nil }
         copy()
@@ -71,6 +76,7 @@ enum SelectionCopy {
                 board.clearContents()
                 if !previous.isEmpty { board.writeObjects(previous) }
                 try Task.checkCancellation()
+                if selection == nil, text == oldText { return nil }
                 return text
             }
             guard stillFocused() else { return nil }

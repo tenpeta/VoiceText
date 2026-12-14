@@ -208,6 +208,7 @@ final class SelectionReader {
         guard stillFocused() else { return nil }
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 0.5)
+        var selectionRange: CFRange?
         var focus: CFTypeRef?
         if AXUIElementCopyAttributeValue(app, kAXFocusedUIElementAttribute as CFString, &focus) == .success,
            let focus, CFGetTypeID(focus) == AXUIElementGetTypeID() {
@@ -215,6 +216,14 @@ final class SelectionReader {
             var value: CFTypeRef?
             if AXUIElementCopyAttributeValue(element, kAXSubroleAttribute as CFString, &value) == .success,
                value as? String == kAXSecureTextFieldSubrole { return nil }
+            var rawRange: CFTypeRef?
+            if AXUIElementCopyAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, &rawRange) == .success,
+               let rawRange, CFGetTypeID(rawRange) == AXValueGetTypeID() {
+                var range = CFRange()
+                if AXValueGetValue(rawRange as! AXValue, .cfRange, &range) {
+                    selectionRange = range
+                }
+            }
             if AXUIElementCopyAttributeValue(element, kAXSelectedTextAttribute as CFString, &value) == .success,
                let text = value as? String, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                stillFocused() { return text }
@@ -234,7 +243,7 @@ final class SelectionReader {
               let up = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_ANSI_C), keyDown: false) else { return nil }
         down.flags = .maskCommand
         up.flags = .maskCommand
-        let text = try await SelectionCopy.read(from: .general, stillFocused: stillFocused) {
+        let text = try await SelectionCopy.read(from: .general, selection: selectionRange, stillFocused: stillFocused) {
             down.postToPid(pid)
             up.postToPid(pid)
         }
