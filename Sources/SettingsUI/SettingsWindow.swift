@@ -1196,18 +1196,18 @@ private struct ReadingSettingsView: View {
                     options.wrappedValue = value
                 }
             }
-            if current == .cloud(.qwen) {
-                QwenSoundSettings(options: options, showingProviderSheet: showingProviderSheet)
+            if current == .cloud(.qwen) || current == .cloud(.tencent) {
+                ReadingSoundSettings(options: options, showingProviderSheet: showingProviderSheet).id(current)
             }
         }
         .formStyle(.grouped)
         .sheet(isPresented: $showingProviderSheet) {
-            ProviderSheet(providers: [.system, .cloud(.doubao), .cloud(.qwen)],
+            ProviderSheet(providers: [.system, .cloud(.doubao), .cloud(.qwen), .cloud(.tencent)],
                           current: current, inspectedProvider: $inspectedProvider,
                           busy: false, select: { choice in
                 var value = options.wrappedValue
                 value.systemVoice = choice == .system
-                if let provider = choice.provider { value.useDoubao = provider == .doubao }
+                if let provider = choice.provider { value.cloudProvider = provider }
                 options.wrappedValue = value
             }) { choice in
                 if let provider = choice.provider {
@@ -1258,18 +1258,29 @@ private struct CloudReadingSettings: View {
     @State private var passed = false
     @State private var test: Task<Void, Never>?
     @State private var confirmRemoval = false
-    private var account: String { provider == .qwen ? QwenReading.account : DoubaoReading.account }
+    private var account: String {
+        if provider == .tencent { return TencentReading.account }
+        return provider == .qwen ? QwenReading.account : DoubaoReading.account
+    }
 
     var body: some View {
         Form {
             Section {
-                LabeledContent("模型名称", value: provider == .qwen ? "千问语音合成 3.1 Flash" : "豆包语音合成 3.0")
-                LabeledContent("模型 ID", value: provider == .qwen ? QwenReading.model : DoubaoReading.model)
-                if provider == .qwen {
-                    LabeledContent("地域", value: "华北2（北京）")
-                    TextField("业务空间 ID", text: $options.workspaceID)
+                if provider == .tencent {
+                    LabeledContent("模型名称", value: "超自然大模型 2.0")
+                    LabeledContent("音色 ID", value: String((options.tencentSound ?? TencentSound()).voice.id))
+                    TextField("AppID", text: Binding(get: { options.tencentAppID ?? "" }, set: { options.tencentAppID = $0 }))
+                    TextField("SecretId", text: Binding(get: { options.tencentSecretID ?? "" }, set: { options.tencentSecretID = $0 }))
+                    SecureField("SecretKey", text: $key)
+                } else {
+                    LabeledContent("模型名称", value: provider == .qwen ? "千问语音合成 3.1 Flash" : "豆包语音合成 3.0")
+                    LabeledContent("模型 ID", value: provider == .qwen ? QwenReading.model : DoubaoReading.model)
+                    if provider == .qwen {
+                        LabeledContent("地域", value: "华北2（北京）")
+                        TextField("业务空间 ID", text: $options.workspaceID)
+                    }
+                    SecureField("API Key", text: $key)
                 }
-                SecureField("API Key", text: $key)
                 HStack {
                     Button("保存密钥") {
                         if secret.isEmpty { confirmRemoval = true }
@@ -1294,6 +1305,8 @@ private struct CloudReadingSettings: View {
         .onDisappear { test?.cancel() }
         .onChange(of: key) { passed = false }
         .onChange(of: options.workspaceID) { passed = false }
+        .onChange(of: options.tencentAppID) { passed = false }
+        .onChange(of: options.tencentSecretID) { passed = false }
         .confirmationDialog("确定删除已保存的密钥？", isPresented: $confirmRemoval, titleVisibility: .visible) {
             Button("删除密钥", role: .destructive) { save("") }
             Button("取消", role: .cancel) {}
@@ -1314,7 +1327,7 @@ private struct CloudReadingSettings: View {
         passed = false
         message = ""
         var configuration = options
-        configuration.useDoubao = provider == .doubao
+        configuration.cloudProvider = provider
         test = Task { @MainActor in
             defer { test = nil }
             do {

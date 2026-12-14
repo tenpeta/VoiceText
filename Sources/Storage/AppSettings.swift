@@ -17,7 +17,15 @@ struct ReadingSettings: Codable, Equatable {
     var voiceID: String?
     var qwenSound: QwenSound?
 
-    var cloudProvider: ASRProvider { useDoubao == true ? .doubao : .qwen }
+    var tencentAppID: String?
+    var tencentSecretID: String?
+    var tencentSound: TencentSound?
+    private var selectedCloud: ASRProvider?
+
+    var cloudProvider: ASRProvider {
+        get { selectedCloud ?? (useDoubao == true ? .doubao : .qwen) }
+        set { selectedCloud = newValue }
+    }
     var toggle = ReadingShortcut.toggle
     var stop = ReadingShortcut.stop
 }

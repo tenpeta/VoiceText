@@ -716,3 +716,27 @@ private final class MockDoubaoTransport: DoubaoTransport, @unchecked Sendable {
         sender?.resume(throwing: CancellationError())
     }
 }
+
+extension VoiceTextCoreTests {
+    func testTencentReadingSignatureAndVoiceOptions() throws {
+        var sound = TencentSound(voiceID: 402001, speed: 1.25, volume: -2, segmentRate: 2, latex: true)
+        func request() throws -> String {
+            let reading = try TencentReading(appID: "123", secretID: "testId", secretKey: "testKey", sound: sound)
+            return try reading.signedURL(text: "你好 & C++?", timestamp: 1700000000, sessionID: "abc").absoluteString
+        }
+        let url = try request()
+        XCTAssertTrue(url.contains("Text=%E4%BD%A0%E5%A5%BD%20%26%20C%2B%2B%3F"))
+        XCTAssertTrue(url.hasSuffix("&Signature=u2%2BPIVndys60gsNwyJZ5DJJ5Vjw%3D"))
+        sound.voiceID = 404002
+        let cantonese = try request()
+        XCTAssertTrue(cantonese.contains("VoiceType=404002"))
+        XCTAssertFalse(cantonese.contains("EnableLatex"))
+        XCTAssertEqual(Set(TencentVoice.all.map(\.id)).count, 30)
+    }
+
+    func testTencentReadingStatus() throws {
+        XCTAssertFalse(try TencentReading.isFinished(#"{"code":0,"final":0}"#))
+        XCTAssertTrue(try TencentReading.isFinished(#"{"code":0,"final":1}"#))
+        XCTAssertThrowsError(try TencentReading.isFinished(#"{"code":1001,"final":1}"#))
+    }
+}

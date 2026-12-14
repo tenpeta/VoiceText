@@ -296,8 +296,14 @@ final class ReadingPlayback: ObservableObject {
     enum Service {
         case qwen(URLRequest, QwenSound)
         case doubao(String)
+        case tencent(TencentReading)
 
         static func configured(_ options: ReadingSettings) throws -> Self {
+            if options.cloudProvider == .tencent {
+                return .tencent(try TencentReading(appID: options.tencentAppID ?? "", secretID: options.tencentSecretID ?? "",
+                                                   secretKey: CredentialStore.shared.read(TencentReading.account),
+                                                   sound: options.tencentSound ?? TencentSound()))
+            }
             let doubao = options.cloudProvider == .doubao
             let key = try CredentialStore.shared.read(doubao ? DoubaoReading.account : QwenReading.account)
             guard !key.isEmpty else {
@@ -331,6 +337,25 @@ final class ReadingPlayback: ObservableObject {
                 try Task.checkCancellation()
                 let segment = SegmentProgress(start: Double(submitted) / total, length: Double(part.count) / total)
                 switch service {
+                case .tencent(let reading):
+                    let socket = session.webSocketTask(with: try reading.signedURL(text: part))
+                    defer { socket.cancel(with: .normalClosure, reason: nil) }
+                    socket.resume()
+                    try await withTaskCancellationHandler {
+                        while true {
+                            try Task.checkCancellation()
+                            let message = try await socket.receive()
+                            try Task.checkCancellation()
+                            switch message {
+                            case .string(let json):
+                                if try TencentReading.isFinished(json) { return }
+                            case .data(let data): try enqueue(data, segment: segment)
+                            @unknown default: throw VoiceTextError.message("无法解析腾讯云朗读响应。")
+                            }
+                        }
+                    } onCancel: {
+                        socket.cancel(with: .goingAway, reason: nil)
+                    }
                 case .doubao(let key):
                     try await synthesizeDoubao(part, key: key, session: session, segment: segment)
                 case .qwen(let request, let sound):
