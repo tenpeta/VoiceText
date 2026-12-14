@@ -60,6 +60,8 @@ final class VoiceTextCoreTests: XCTestCase {
         original.setString("<b>旧内容</b>", forType: .html)
         let token = NSPasteboard.PasteboardType("org.chromium.internal.source-rfh-token")
         let source = NSPasteboard.PasteboardType("org.chromium.source-url")
+        let custom = NSPasteboard.PasteboardType("org.chromium.web-custom-data")
+        original.setData(Data([1, 0, 255]), forType: custom)
         original.setData(Data([0, 255, 1]), forType: token)
         original.setString("https://example.com", forType: source)
         XCTAssertTrue(board.writeObjects([original]))
@@ -72,6 +74,7 @@ final class VoiceTextCoreTests: XCTestCase {
         XCTAssertEqual(selected, "网页选区")
         XCTAssertEqual(board.string(forType: .string), "旧内容")
         XCTAssertEqual(board.string(forType: .html), "<b>旧内容</b>")
+        XCTAssertEqual(board.data(forType: custom), Data([1, 0, 255]))
         XCTAssertEqual(board.data(forType: token), Data([0, 255, 1]))
         XCTAssertEqual(board.string(forType: source), "https://example.com")
         let changed = try await SelectionCopy.read(from: board, stillFocused: { true }) {

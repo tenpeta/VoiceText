@@ -9,7 +9,8 @@ enum SelectionCopy {
     ]
 
     private static let chromiumMetadata: Set<NSPasteboard.PasteboardType> = [
-        .init("org.chromium.internal.source-rfh-token"), .init("org.chromium.source-url")
+        .init("org.chromium.internal.source-rfh-token"), .init("org.chromium.source-url"),
+        .init("org.chromium.web-custom-data")
     ]
 
     private static func snapshot(_ board: NSPasteboard) -> [NSPasteboardItem]? {

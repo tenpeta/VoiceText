@@ -218,6 +218,15 @@ final class SelectionReader {
             if AXUIElementCopyAttributeValue(element, kAXSelectedTextAttribute as CFString, &value) == .success,
                let text = value as? String, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                stillFocused() { return text }
+
+            // Web content can expose a selection only as a text marker range.
+            var range: CFTypeRef?
+            if AXUIElementCopyAttributeValue(element, "AXSelectedTextMarkerRange" as CFString, &range) == .success,
+               let range,
+               AXUIElementCopyParameterizedAttributeValue(element, "AXStringForTextMarkerRange" as CFString,
+                                                          range, &value) == .success,
+               let text = value as? String, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+               stillFocused() { return text }
         }
 
         // Send only Command-C to the original app, even while Option is held.
