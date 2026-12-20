@@ -1,155 +1,303 @@
-import AppKit
+import SwiftUI
 
 @MainActor
-final class VoicePanel: NSPanel {
-    private weak var voice: VoiceCoordinator?
-    private var displayedText = ""
-    private let statusLabel = NSTextField(labelWithString: "")
-    private let recordingDot = NSView()
-    private let scrollView = NSScrollView()
-    private let textView = NSTextView()
-    private let copyButton = NSButton(title: "复制", target: nil, action: nil)
-    private let dismissButton = NSButton(title: "关闭", target: nil, action: nil)
+class NoticePanel: NSPanel {
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
 
+    init() {
+        super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
+        level = .floating
+        isOpaque = false
+        backgroundColor = .clear
+        hasShadow = true
+        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
+    }
+
+    func present(_ kind: VoiceNotice.Kind, text: String, offset: CGFloat = 0) {
+        let notice = VoiceNotice(kind: kind, text: text) { [weak self] in
+            self?.orderOut(nil)
+            self?.contentView = nil
+        }
+        // Only borderless panels need their own outline. Settings sheets use the system corners.
+        let shape = RoundedRectangle(cornerRadius: 24)
+        let view = NSHostingView(rootView: notice
+            .background(Color(nsColor: VoiceCapsuleStyle.background), in: shape)
+            .overlay(shape.strokeBorder(Color(nsColor: VoiceCapsuleStyle.border), lineWidth: 0.5)))
+        ignoresMouseEvents = false
+        contentView = view
+        position(size: view.fittingSize, offset: offset)
+        orderFrontRegardless()
+    }
+
+    func position(size: NSSize, offset: CGFloat = 0) {
+        let point = NSEvent.mouseLocation
+        let screen = (NSScreen.screens.first { $0.frame.contains(point) } ?? NSScreen.main)?.visibleFrame ?? .zero
+        setFrame(NSRect(x: screen.midX - size.width / 2, y: screen.minY + 24 + offset,
+                        width: size.width, height: size.height), display: true)
+    }
+}
+
+@MainActor
+final class VoicePanel: NoticePanel {
+    private weak var voice: VoiceCoordinator?
+    private let capsule = RecordingCapsule()
+    private var animation: Task<Void, Never>?
+
     init(voice: VoiceCoordinator) {
         self.voice = voice
-        super.init(contentRect: NSRect(x: 0, y: 0, width: 200, height: 100), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
-        level = .floating; isOpaque = false; backgroundColor = .clear; hasShadow = true
-        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
-        let background = VoicePanelBackground()
-        background.wantsLayer = true; background.layer?.masksToBounds = true
-        contentView = background
-        statusLabel.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
-        statusLabel.alignment = .center
-        background.addSubview(statusLabel)
-        recordingDot.wantsLayer = true
-        recordingDot.layer?.backgroundColor = NSColor.systemRed.cgColor
-        recordingDot.layer?.cornerRadius = 3
-        background.addSubview(recordingDot)
-
-        scrollView.drawsBackground = false
-        scrollView.autohidesScrollers = true
-        textView.isEditable = false; textView.isSelectable = false
-        textView.drawsBackground = false; textView.textColor = .labelColor
-        textView.font = .systemFont(ofSize: 14)
-        textView.alignment = .left; textView.textContainerInset = .zero
-        textView.textContainer?.lineFragmentPadding = 0
-        scrollView.documentView = textView
-        background.addSubview(scrollView)
-        for (button, action) in [(copyButton, #selector(copyResult)), (dismissButton, #selector(dismiss))] {
-            button.bezelStyle = .rounded; button.target = self; button.action = action
-            background.addSubview(button)
-        }
-        copyButton.image = NSImage(systemSymbolName: "doc.on.doc", accessibilityDescription: nil)
-        copyButton.imagePosition = .imageLeading
-        copyButton.bezelColor = .systemBlue
-        copyButton.contentTintColor = .white
-        copyButton.font = .systemFont(ofSize: 12, weight: .medium)
-        dismissButton.isBordered = false
-        dismissButton.contentTintColor = .secondaryLabelColor
-        dismissButton.font = .systemFont(ofSize: 12)
+        super.init()
     }
 
     func refreshStatus() {
         guard let voice else { return }
-        let recording = voice.phase == .recording
-        let showResult = voice.phase == .idle && voice.needsCopy
-        let showError = voice.phase == .idle && voice.hasError
-        guard recording || showResult || showError else { orderOut(nil); return }
-
-        present(recording: recording, showResult: showResult,
-                text: showResult ? voice.lastText : voice.status, seconds: voice.seconds)
-    }
-
-    private func present(recording: Bool, showResult: Bool, text: String, seconds: Int) {
-        displayedText = showResult ? text : ""
-        recordingDot.isHidden = !recording
-        statusLabel.isHidden = !recording
-        scrollView.isHidden = recording
-        copyButton.isHidden = !showResult; dismissButton.isHidden = recording
-        ignoresMouseEvents = recording
-        let size: NSSize
-        if recording {
-            size = NSSize(width: 160, height: 40)
-            statusLabel.stringValue = "录音中 · \(seconds) 秒"
-            statusLabel.frame = NSRect(x: 29, y: 11, width: 112, height: 18)
-            recordingDot.frame = NSRect(x: 19, y: 17, width: 6, height: 6)
-        } else {
-            let font = NSFont.systemFont(ofSize: 14)
-            let naturalWidth = (text as NSString).size(withAttributes: [.font: font]).width
-            let width = min(400, max(224, ceil(naturalWidth) + 48))
-            let textWidth = width - 48
-            let paragraph = NSMutableParagraphStyle()
-            paragraph.lineSpacing = 4
-            paragraph.alignment = .left
-            textView.textStorage?.setAttributedString(NSAttributedString(string: text, attributes: [
-                .font: font, .foregroundColor: NSColor.labelColor, .paragraphStyle: paragraph
-            ]))
-            textView.frame = NSRect(x: 0, y: 0, width: textWidth, height: 1)
-            textView.textContainer?.containerSize = NSSize(width: textWidth, height: .greatestFiniteMagnitude)
-            if let container = textView.textContainer { textView.layoutManager?.ensureLayout(for: container) }
-            let textHeight = ceil(textView.layoutManager?.usedRect(for: textView.textContainer!).height ?? 18)
-            let visibleHeight = min(220, max(18, textHeight))
-            size = NSSize(width: width, height: visibleHeight + 88)
-            textView.setFrameSize(NSSize(width: textWidth, height: max(textHeight, visibleHeight)))
-            scrollView.frame = NSRect(x: 24, y: 64, width: textWidth, height: visibleHeight)
-            scrollView.hasVerticalScroller = textHeight > visibleHeight
-            textView.scrollToBeginningOfDocument(nil)
-            let buttonWidth: CGFloat = 80
-            let groupWidth: CGFloat = showResult ? buttonWidth * 2 + 8 : buttonWidth
-            let start = (width - groupWidth) / 2
-            copyButton.frame = NSRect(x: start, y: 18, width: buttonWidth, height: 30)
-            dismissButton.frame = NSRect(x: showResult ? start + buttonWidth + 8 : start,
-                                         y: 18, width: buttonWidth, height: 30)
+        if voice.phase == .recording {
+            capsule.update(text: voice.previewText, seconds: voice.seconds)
+            if animation == nil || capsule.closing {
+                animation?.cancel()
+                ignoresMouseEvents = true
+                contentView = capsule
+                position(size: NSSize(width: 406, height: 54))
+                capsule.begin()
+                orderFrontRegardless()
+                animation = Task { [weak self] in
+                    while !Task.isCancelled {
+                        self?.advanceRecording()
+                        try? await Task.sleep(for: .milliseconds(16))
+                    }
+                }
+            }
+            return
         }
-        contentView?.layer?.cornerRadius = recording ? size.height / 2 : 18
-        let point = NSEvent.mouseLocation
-        let screen = (NSScreen.screens.first { $0.frame.contains(point) } ?? NSScreen.main)?.visibleFrame ?? .zero
-        setFrame(NSRect(x: screen.midX - size.width / 2, y: screen.minY + 24,
-                        width: size.width, height: size.height), display: true)
-        orderFrontRegardless()
+        let showResult = voice.phase == .idle && voice.needsCopy
+        if showResult || (voice.phase == .idle && voice.hasError) {
+            stopRecordingView()
+            if showResult {
+                present(.result, text: voice.lastText)
+            } else {
+                present(voice.microphoneDenied ? .microphone : .error, text: voice.status)
+            }
+        } else if animation == nil {
+            orderOut(nil)
+        } else {
+            capsule.closing = true
+        }
     }
-    @objc private func copyResult() {
-        let text = displayedText
-        guard !text.isEmpty else { return }
-        NSPasteboard.general.clearContents(); NSPasteboard.general.setString(text, forType: .string)
+
+    private func advanceRecording() {
+        if !capsule.advance(level: voice?.recordingLevel ?? 0) {
+            stopRecordingView()
+        }
     }
-    @objc private func dismiss() { orderOut(nil) }
+
+    private func stopRecordingView() {
+        animation?.cancel()
+        animation = nil
+        orderOut(nil)
+        contentView = nil
+        capsule.update(text: "", seconds: 0)
+    }
+
 }
 
-private final class VoicePanelBackground: NSView {
-    private let blur = NSVisualEffectView()
-    private let tint = NSView()
-    override var allowsVibrancy: Bool { false }
-    override var wantsUpdateLayer: Bool { true }
-
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
-        // The material is a background sibling, never an ancestor of text or buttons.
-        blur.material = .underWindowBackground
-        blur.blendingMode = .behindWindow
-        blur.state = .active
-        // Final appearance: 90% blur blend with an 80% opaque tint.
-        blur.alphaValue = 0.9
-        for view in [blur, tint] {
-            view.frame = bounds
-            view.autoresizingMask = [.width, .height]
-            addSubview(view)
+enum VoiceCapsuleStyle {
+    private static func adaptive(light: Int, dark: Int, lightAlpha: CGFloat = 1, darkAlpha: CGFloat = 1) -> NSColor {
+        NSColor(name: nil) { appearance in
+            let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            let rgb = isDark ? dark : light
+            return NSColor(srgbRed: CGFloat(rgb >> 16) / 255, green: CGFloat((rgb >> 8) & 255) / 255,
+                           blue: CGFloat(rgb & 255) / 255, alpha: isDark ? darkAlpha : lightAlpha)
         }
-        tint.wantsLayer = true
     }
-    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    override func updateLayer() {
-        let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        tint.layer?.backgroundColor = NSColor(calibratedWhite: dark ? 0.14 : 0.98, alpha: 0.8).cgColor
-        layer?.borderWidth = 0.5
-        layer?.borderColor = NSColor(calibratedWhite: dark ? 1 : 0, alpha: 0.08).cgColor
+    static let background = adaptive(light: 0xFCFBFF, dark: 0x12131B, lightAlpha: 0.97, darkAlpha: 0.95)
+    static let foreground = adaptive(light: 0x191923, dark: 0xFFFFFF)
+    static let ink = Color(nsColor: foreground)
+    static let sheetBackground = Color(nsColor: background.withAlphaComponent(1))
+    static let border = adaptive(light: 0x8171BC, dark: 0xFFFFFF, lightAlpha: 0.16, darkAlpha: 0.22)
+    static let colors = [
+        adaptive(light: 0x6054D6, dark: 0xA39AFF),
+        adaptive(light: 0x7946D8, dark: 0xB38BFF),
+        adaptive(light: 0x9B3DCC, dark: 0xCE88FF),
+        adaptive(light: 0xB63799, dark: 0xEC8DDF),
+        adaptive(light: 0xCD396E, dark: 0xFFA7C5)
+    ]
+
+    static func barHeight(index: Int, phase: Double, amplitude: Double) -> CGFloat {
+        let wave = sin(phase + Double(index) * (.pi + 0.28))
+        return 3 + amplitude * (22 - Double(abs(index - 2)) * 2.5) * (0.8 + 0.2 * wave)
     }
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
+}
+
+private final class RecordingCapsule: NSView {
+    private var meter = VoiceMeter()
+    private var phase = 0.0
+    private var lastFrame = 0.0
+    private var expansion = 0.0
+    private var opacity = 1.0
+    private var transcript = NSAttributedString()
+    private var clock = NSAttributedString()
+    var closing = false
+
+    func begin() {
+        closing = false
+        lastFrame = CACurrentMediaTime()
+        meter = VoiceMeter()
+        phase = 0
+        expansion = 0
+        opacity = 1
         needsDisplay = true
+    }
+
+    func update(text: String, seconds: Int) {
+        let style = NSMutableParagraphStyle()
+        style.lineBreakMode = .byTruncatingHead
+        transcript = NSAttributedString(string: text.trimmingCharacters(in: .whitespacesAndNewlines).suffix(100).split(whereSeparator: \.isNewline).joined(separator: " "),
+            attributes: [.font: NSFont.systemFont(ofSize: 16), .foregroundColor: VoiceCapsuleStyle.foreground, .paragraphStyle: style])
+        clock = NSAttributedString(string: String(format: "%02d:%02d", seconds / 60, seconds % 60),
+            attributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: 13, weight: .medium),
+                         .foregroundColor: VoiceCapsuleStyle.foreground.withAlphaComponent(0.72)])
+        needsDisplay = true
+    }
+
+    func advance(level: Double) -> Bool {
+        let now = CACurrentMediaTime()
+        let dt = now - lastFrame
+        lastFrame = now
+        meter.advance(level: level, seconds: dt)
+        let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        if !reduced { phase += dt * 6 * (0.8 + 0.45 * meter.amplitude) }
+        let target = closing || transcript.length == 0 ? 0.0 : 1.0
+        expansion = reduced ? target : expansion + (target - expansion) * (1 - exp(-dt / (closing ? 0.065 : 0.14)))
+        if closing { opacity = max(0, opacity - dt / 0.21) }
+        needsDisplay = true
+        return opacity > 0
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let context = NSGraphicsContext.current?.cgContext else { return }
+        context.clear(bounds)
+        context.setAlpha(opacity)
+        context.beginTransparencyLayer(auxiliaryInfo: nil)
+        defer { context.endTransparencyLayer() }
+        let w = 116 + expansion * 290
+        let h = 46 + expansion * 8
+        let rect = NSRect(x: (bounds.width - w) / 2, y: (bounds.height - h) / 2, width: w, height: h)
+        let shape = NSBezierPath(roundedRect: rect, xRadius: h / 2, yRadius: h / 2)
+        VoiceCapsuleStyle.background.setFill()
+        shape.fill()
+        VoiceCapsuleStyle.border.setStroke()
+        shape.lineWidth = 0.5
+        shape.stroke()
+        for (j, color) in VoiceCapsuleStyle.colors.enumerated() {
+            let height = VoiceCapsuleStyle.barHeight(index: j, phase: phase, amplitude: meter.amplitude)
+            let bar = NSRect(x: rect.minX + 18 + CGFloat(j * 6), y: rect.midY - height / 2,
+                             width: 3, height: height)
+            color.setFill()
+            NSBezierPath(roundedRect: bar, xRadius: 1.5, yRadius: 1.5).fill()
+        }
+        clock.draw(at: NSPoint(x: rect.maxX - 18 - clock.size().width, y: rect.midY - clock.size().height / 2))
+        if w > 154 {
+            context.setAlpha(min(1, (w - 154) / 160))
+            transcript.draw(in: NSRect(x: rect.minX + 57, y: rect.midY - 11, width: w - 130, height: 22))
+        }
+    }
+}
+
+struct VoiceNotice: View {
+    enum Kind {
+        case result, error, microphone, accessibility
+        case confirm(String, String, () -> Void)
+
+        var header: (title: String, icon: String) {
+            switch self {
+            case .result: return ("听写结果", "text.alignleft")
+            case .error: return ("VoiceText", "exclamationmark.triangle.fill")
+            case .microphone: return ("需要麦克风权限", "mic.slash.fill")
+            case .accessibility: return ("需要辅助功能权限", "accessibility")
+            case .confirm(let title, _, _): return (title, "trash.fill")
+            }
+        }
+    }
+
+    let kind: Kind
+    let text: String
+    let close: () -> Void
+    @State private var copied = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 10) {
+                Image(systemName: kind.header.icon)
+                    .foregroundStyle(LinearGradient(colors: VoiceCapsuleStyle.colors.map { Color(nsColor: $0) },
+                                                    startPoint: .leading, endPoint: .trailing))
+                    .accessibilityHidden(true)
+                Text(kind.header.title).accessibilityAddTraits(.isHeader)
+            }
+            .font(.system(size: 15, weight: .semibold))
+            ViewThatFits(in: .vertical) {
+                message.fixedSize(horizontal: false, vertical: true)
+                ScrollView { message.fixedSize(horizontal: false, vertical: true).padding(.vertical, 12) }
+                    .mask(LinearGradient(stops: [
+                        .init(color: .clear, location: 0), .init(color: .black, location: 0.05),
+                        .init(color: .black, location: 0.95), .init(color: .clear, location: 1)
+                    ], startPoint: .top, endPoint: .bottom))
+            }
+            .frame(maxHeight: 216)
+            .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 10) {
+                Spacer()
+                actions
+            }
+            .buttonStyle(NoticeButton())
+        }
+        .padding(20)
+        .frame(width: 406)
+        .foregroundStyle(VoiceCapsuleStyle.ink)
+    }
+
+    private var message: some View {
+        Text(text).font(.system(size: 14)).lineSpacing(4)
+            .foregroundStyle(VoiceCapsuleStyle.ink.opacity(0.88))
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder private var actions: some View {
+        switch kind {
+        case .result:
+            Button("关闭", action: close)
+            Button {
+                NSPasteboard.general.clearContents()
+                copied = NSPasteboard.general.setString(text, forType: .string)
+            } label: {
+                Label(copied ? "已复制" : "复制全文", systemImage: copied ? "checkmark" : "doc.on.doc")
+            }.buttonStyle(NoticeButton(primary: true))
+        case .error:
+            Button("知道了", action: close).buttonStyle(NoticeButton(primary: true))
+        case .microphone, .accessibility:
+            Button("关闭", action: close)
+            Button("打开系统设置") {
+                let pane: String
+                if case .microphone = kind { pane = "Microphone" } else { pane = "Accessibility" }
+                if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_\(pane)"),
+                   NSWorkspace.shared.open(url) { close() }
+            }.buttonStyle(NoticeButton(primary: true))
+        case .confirm(_, let title, let confirm):
+            Button("取消", role: .cancel, action: close).keyboardShortcut(.cancelAction)
+            Button(title, role: .destructive) { close(); confirm() }
+        }
+    }
+
+    private struct NoticeButton: ButtonStyle {
+        var primary = false
+        func makeBody(configuration: Configuration) -> some View {
+            configuration.label
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(configuration.role == .destructive ? Color.white : (primary ? Color(nsColor: VoiceCapsuleStyle.background) : VoiceCapsuleStyle.ink))
+                .padding(.horizontal, 16).frame(height: 32)
+                .background(configuration.role == .destructive ? Color(red: 0.78, green: 0.12, blue: 0.2) : VoiceCapsuleStyle.ink.opacity(primary ? 0.95 : 0.12), in: Capsule())
+                .contentShape(Capsule())
+                .opacity(configuration.isPressed ? 0.7 : 1)
+        }
     }
 }

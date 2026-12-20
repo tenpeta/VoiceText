@@ -17,12 +17,15 @@ actor QwenSession {
         model = configuration.model
     }
 
-    func start(polish: Bool, hotwords: [String]) async throws {
+    private var preview: SpeechPreview?
+
+    func start(polish: Bool, hotwords: [String], preview: SpeechPreview? = nil) async throws {
+        self.preview = preview
         socket.resume()
         let timeout = watchdog(.seconds(10), message: "百炼连接超时，请检查网络和语音识别配置。")
         defer { timeout.cancel() }
         do {
-            try await socket.send(.string(ASRRequests.qwenStart(taskID: taskID, model: model, polish: polish, hotwords: hotwords)))
+            try await socket.send(.string(ASRRequests.qwenStart(taskID: taskID, model: model, polish: polish, hotwords: hotwords, preview: preview != nil)))
             guard try await receive().header.event == "task-started" else {
                 throw VoiceTextError.message("百炼未确认启动识别任务。")
             }
@@ -65,8 +68,11 @@ actor QwenSession {
                 switch response.header.event {
                 case "result-generated":
                     if let sentence = response.payload?.output?.sentence,
-                       sentence.sentenceEnd, sentence.heartbeat != true {
-                        sentences[sentence.sentenceID] = sentence.text
+                       sentence.heartbeat != true {
+                        if sentence.sentenceEnd { sentences[sentence.sentenceID] = sentence.text }
+                        var visible = sentences
+                        visible[sentence.sentenceID] = sentence.text
+                        await preview?(visible.sorted { $0.key < $1.key }.map(\.value).joined())
                     }
                 case "task-finished":
                     return try ASRRequests.validatedText(sentences.sorted { $0.key < $1.key }.map(\.value).joined())

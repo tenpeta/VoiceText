@@ -16,7 +16,7 @@ enum ASRProvider: String, Codable, CaseIterable, Identifiable, Sendable {
     }
     var defaultEndpoint: String {
         switch self {
-        case .doubao: return "wss://openspeech.bytedance.com/api/v3/sauc/bigmodel_nostream"
+        case .doubao: return "wss://openspeech.bytedance.com/api/v3/sauc/bigmodel_async"
         case .qwen: return "wss://{WorkspaceId}.cn-beijing.maas.aliyuncs.com/api-ws/v1/inference"
         case .tencent: return "wss://asr.cloud.tencent.com/asr/v2"
         case .xunfei: return "wss://iat.cn-huabei-1.xf-yun.com/v1"
@@ -28,7 +28,7 @@ enum ASRProvider: String, Codable, CaseIterable, Identifiable, Sendable {
         switch self {
         case .doubao: return "volc.seedasr.sauc.duration"
         case .qwen: return "qwen-audio-3.1-asr-flash-message"
-        case .tencent: return "Hy-ASR-3.0-preview"
+        case .tencent: return "Hy-ASR"
         case .xunfei: return "spark_asr_v2"
         case .baidu: return "qianfan-asr-v1"
         case .soniox: return "stt-rt-v6"
@@ -38,7 +38,7 @@ enum ASRProvider: String, Codable, CaseIterable, Identifiable, Sendable {
         switch self {
         case .doubao: return "豆包流式语音识别 2.0"
         case .qwen: return "千问流式语音识别 3.1 Flash Message"
-        case .tencent: return "混元语音识别 3.0 预览版"
+        case .tencent: return "混元语音识别 3.0"
         case .xunfei: return "语音听写大模型 V2.0"
         case .baidu: return "千帆实时语音识别大模型"
         case .soniox: return "Soniox 实时语音识别 v6"

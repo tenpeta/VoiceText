@@ -1,5 +1,7 @@
 import Foundation
 
+typealias SpeechPreview = @MainActor @Sendable (String) -> Void
+
 struct SpeechHotwords {
     static let limit = 128
     static let xunfeiContextLimit = 2048
@@ -60,9 +62,10 @@ struct SpeechHotwords {
 }
 
 enum ASRRequests {
-    static func qwenStart(taskID: String, model: String, polish: Bool, hotwords: [String]) throws -> String {
+    static func qwenStart(taskID: String, model: String, polish: Bool, hotwords: [String], preview: Bool = true) throws -> String {
         var parameters: [String: Any] = [
-            "format": "pcm", "sample_rate": 16000, "disfluency_removal_enabled": polish
+            "format": "pcm", "sample_rate": 16000, "intermediate_result_enabled": preview,
+            "disfluency_removal_enabled": polish
         ]
         if !hotwords.isEmpty {
             parameters["vocabulary"] = Dictionary(hotwords.map { ($0, 4) }, uniquingKeysWith: { first, _ in first })

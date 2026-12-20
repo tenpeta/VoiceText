@@ -56,7 +56,10 @@ actor XunfeiSession {
         return url
     }
 
-    func start(testingConnection: Bool) async throws {
+    private var preview: SpeechPreview?
+
+    func start(testingConnection: Bool, preview: SpeechPreview? = nil) async throws {
+        self.preview = preview
         socket.resume()
         if testingConnection {
             let timeout = watchdog(.seconds(10), message: "科大讯飞连接超时，请检查网络和语音识别配置。")
@@ -98,7 +101,7 @@ actor XunfeiSession {
     }
 
     private func send(_ audio: Data, status: Int) async throws {
-        let frame = try Self.audioFrame(audio, status: status, sequence: sequence, appID: appID, model: model, context: context)
+        let frame = try Self.audioFrame(audio, status: status, sequence: sequence, appID: appID, model: model, context: context, preview: preview != nil)
         sequence += 1
         do { try await socket.send(.string(frame)) }
         catch {
@@ -107,7 +110,7 @@ actor XunfeiSession {
         }
     }
 
-    static func audioFrame(_ audio: Data, status: Int, sequence: Int, appID: String, model: String, context: String?) throws -> String {
+    static func audioFrame(_ audio: Data, status: Int, sequence: Int, appID: String, model: String, context: String?, preview: Bool = false) throws -> String {
         let payload: [String: Any] = ["encoding": "raw", "sample_rate": 16000, "channels": 1, "bit_depth": 16,
                                       "seq": sequence, "status": status, "audio": audio.base64EncodedString()]
         var frame: [String: Any] = ["header": ["app_id": appID, "status": status], "payload": ["audio": payload]]
@@ -115,6 +118,7 @@ actor XunfeiSession {
             var parameters: [String: Any] = ["domain": model, "language": "zh_cn", "accent": "mandarin",
                                               "result": ["encoding": "utf8", "compress": "raw", "format": "json"]]
             parameters["context"] = context
+            if preview { parameters["dwa"] = "wpgs" }
             frame["parameter"] = ["iat": parameters]
         }
         return String(decoding: try JSONSerialization.data(withJSONObject: frame), as: UTF8.self)
@@ -125,7 +129,10 @@ actor XunfeiSession {
         do {
             while true {
                 let response = try await receive()
-                if let segment = response.segment { segments[segment.sequence] = segment.text }
+                if let segment = response.segment {
+                    segment.apply(to: &segments)
+                    await preview?(segments.sorted { $0.key < $1.key }.map(\.value).joined())
+                }
                 if response.finished {
                     serverFinished = true
                     return try ASRRequests.validatedText(segments.sorted { $0.key < $1.key }.map(\.value).joined())
@@ -137,7 +144,20 @@ actor XunfeiSession {
         }
     }
 
-    private func receive() async throws -> (finished: Bool, segment: (sequence: Int, text: String)?) {
+    struct Update {
+        let sequence: Int
+        let text: String
+        let replacement: ClosedRange<Int>?
+
+        func apply(to segments: inout [Int: String]) {
+            if let replacement {
+                segments = segments.filter { !replacement.contains($0.key) }
+            }
+            segments[sequence] = text
+        }
+    }
+
+    private func receive() async throws -> (finished: Bool, segment: Update?) {
         let message: URLSessionWebSocketTask.Message
         do { message = try await socket.receive() }
         catch { throw failure ?? connectionError(error) }
@@ -147,7 +167,7 @@ actor XunfeiSession {
         return try Self.decodeResponse(Data(json.utf8))
     }
 
-    static func decodeResponse(_ data: Data) throws -> (finished: Bool, segment: (sequence: Int, text: String)?) {
+    static func decodeResponse(_ data: Data) throws -> (finished: Bool, segment: Update?) {
         let decoder = JSONDecoder()
         let response = try decoder.decode(Response.self, from: data)
         guard response.header.code == 0 else {
@@ -162,7 +182,15 @@ actor XunfeiSession {
         if let code = transcript.ret, code != 0 {
             throw VoiceTextError.message("科大讯飞语音识别失败（\(code)）。")
         }
-        return (finished, (transcript.sn ?? result.seq, transcript.ws?.compactMap { $0.cw.first?.w }.joined() ?? ""))
+        var replacement: ClosedRange<Int>?
+        if (transcript.pgs ?? result.pgs) == "rpl" {
+            guard let range = transcript.rg ?? result.rg, range.count == 2, range[0] <= range[1] else {
+                throw VoiceTextError.message("科大讯飞返回的文字修正范围无效。")
+            }
+            replacement = range[0]...range[1]
+        }
+        let words = transcript.ws?.compactMap { $0.cw.first?.w }.joined() ?? ""
+        return (finished, Update(sequence: transcript.sn ?? result.seq, text: words, replacement: replacement))
     }
 
     private func watchdog(_ duration: Duration, message: String) -> Task<Void, Never> {
@@ -187,7 +215,12 @@ actor XunfeiSession {
     private struct Response: Decodable {
         struct Header: Decodable { let code: Int; let message: String?; let status: Int? }
         struct Payload: Decodable {
-            struct Result: Decodable { let seq: Int; let text: String }
+            struct Result: Decodable {
+                let seq: Int
+                let text: String
+                let pgs: String?
+                let rg: [Int]?
+            }
             let result: Result?
         }
         let header: Header
@@ -201,6 +234,8 @@ actor XunfeiSession {
         }
         let ret: Int?
         let sn: Int?
+        let pgs: String?
+        let rg: [Int]?
         let ws: [Segment]?
     }
 }

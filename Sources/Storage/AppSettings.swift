@@ -31,7 +31,17 @@ struct ReadingSettings: Codable, Equatable {
 }
 
 
-enum ThemeMode: String, Codable, CaseIterable { case system, light, dark }
+enum ThemeMode: String, Codable, CaseIterable {
+    case system, light, dark
+
+    var appAppearance: NSAppearance? {
+        switch self {
+        case .system: return nil
+        case .light: return NSAppearance(named: .aqua)
+        case .dark: return NSAppearance(named: .darkAqua)
+        }
+    }
+}
 enum CandidateLayout: String, Codable, CaseIterable { case horizontal, vertical }
 struct CandidateColor: Codable, Equatable {
     var red: Double
@@ -108,10 +118,20 @@ struct SettingsValue: Codable {
     var asciiPunctuation = false
     var appearance = AppearanceSettings()
     var provider = ASRProvider.doubao
+    private var previewByProvider: [String: Bool]? // Previous versions stored one switch per provider.
+    private var livePreview: Bool?
+    var previewEnabled: Bool {
+        get { livePreview ?? true }
+        set { livePreview = newValue }
+    }
+
+    mutating func migratePreviewSetting() {
+        if livePreview == nil { livePreview = previewByProvider?[provider.rawValue] }
+        previewByProvider = nil
+    }
+
     var speechHotwords: String? = nil
     var doubao = ServiceConfiguration.preset(.doubao)
-    var doubaoLegacyAuth: Bool? = nil
-    var doubaoAppID: String? = nil
     var doubaoPolish: Bool? = nil
     var reading: ReadingSettings?
     var readSelection: Bool? = nil
@@ -144,7 +164,7 @@ struct SettingsValue: Codable {
     }
 
     var asrAccount: String {
-        provider == .doubao && doubaoLegacyAuth == true ? "asr.doubao.legacy" : "asr.\(provider.rawValue)"
+        "asr.\(provider.rawValue)"
     }
 
     func asrConfiguration() throws -> ServiceConfiguration {
@@ -170,6 +190,9 @@ final class AppSettings: ObservableObject {
 
     @Published var value: SettingsValue {
         didSet {
+            if oldValue.appearance.theme != value.appearance.theme {
+                NSApp.appearance = value.appearance.theme.appAppearance
+            }
             if !client, let data = try? JSONEncoder().encode(value) { UserDefaults.standard.set(data, forKey: "settings.v1") }
             if !receiving { onEdit?(value) }
             NotificationCenter.default.post(name: .voiceTextSettingsChanged, object: nil)
@@ -213,8 +236,10 @@ final class AppSettings: ObservableObject {
             loaded.resetVoiceShortcut()
             if loaded.readingUsesKey(loaded.voiceKeyCode) { loaded.voiceEnabled = false }
         }
+        loaded.migratePreviewSetting()
         loaded.appearance.applyCandidateBackgroundDefaults()
         value = loaded
+        NSApp.appearance = loaded.appearance.theme.appAppearance
         if let data = try? JSONEncoder().encode(loaded) { UserDefaults.standard.set(data, forKey: "settings.v1") }
     }
     func matchesVoice(_ event: NSEvent) -> Bool {

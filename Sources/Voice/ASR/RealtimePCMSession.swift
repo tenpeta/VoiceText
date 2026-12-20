@@ -18,7 +18,10 @@ actor RealtimePCMSession {
         socket = session.webSocketTask(with: request)
     }
 
-    func start(hotwords: [String], testingConnection: Bool) async throws {
+    private var preview: SpeechPreview?
+
+    func start(hotwords: [String], testingConnection: Bool, preview: SpeechPreview? = nil) async throws {
+        self.preview = preview
         socket.resume()
         let timeout = watchdog(.seconds(10), message: "连接超时，请检查网络和语音识别配置。")
         defer { timeout.cancel() }
@@ -79,6 +82,7 @@ actor RealtimePCMSession {
             while true {
                 let update = try await receive()
                 text += update.text
+                await preview?(text + update.interim)
                 if let error = update.sentenceError { sentenceError = error }
                 if update.finished {
                     if text.isEmpty, let sentenceError { throw sentenceError }
@@ -170,6 +174,7 @@ extension RealtimePCMSession {
 
         struct Update {
             var text = ""
+            var interim = ""
             var finished = false
             var sentenceError: VoiceTextError? = nil
         }
@@ -182,7 +187,10 @@ extension RealtimePCMSession {
             case .baidu:
                 let response = try decoder.decode(BaiduResponse.self, from: data)
                 switch response.errNo {
-                case 0: return .init(text: response.type == "FIN_TEXT" ? response.result ?? "" : "")
+                case 0:
+                    let value = response.result ?? ""
+                    return .init(text: response.type == "FIN_TEXT" ? value : "",
+                                 interim: response.type == "MID_TEXT" ? value : "")
                 case -3005: return .init() // Invalid audio for one sentence, including the silent probe.
                 case -3003, -3013:
                     return .init(sentenceError: serviceError(code: response.errNo, message: response.errMsg))
@@ -194,9 +202,12 @@ extension RealtimePCMSession {
                 if let code = response.errorCode {
                     throw serviceError(code: code, message: response.errorMessage)
                 }
-                let text = response.tokens?.filter { $0.isFinal && $0.text != "<end>" && $0.text != "<fin>" }
-                    .map(\.text).joined() ?? ""
-                return .init(text: text, finished: response.finished == true)
+                var update = Update(finished: response.finished == true)
+                for token in response.tokens ?? [] where token.text != "<end>" && token.text != "<fin>" {
+                    if token.isFinal { update.text += token.text }
+                    else { update.interim += token.text }
+                }
+                return update
             }
         }
 

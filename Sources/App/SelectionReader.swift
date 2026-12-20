@@ -173,7 +173,7 @@ final class SelectionReader {
         let app = AppRuntime.shared
         guard !registered.isEmpty, !app.voice.busy else { NSSound.beep(); return }
         guard AXIsProcessTrusted() else {
-            AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary)
+            app.showAccessibilityNotice()
             return
         }
         guard let target = NSWorkspace.shared.frontmostApplication else { return }

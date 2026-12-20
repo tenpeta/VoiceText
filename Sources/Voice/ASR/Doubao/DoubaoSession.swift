@@ -54,7 +54,6 @@ final class DoubaoWebSocket: DoubaoTransport, @unchecked Sendable {
 actor DoubaoSession {
     private let configuration: ServiceConfiguration
     private let key: String
-    private let appID: String?
     private let makeTransport: @Sendable (URLRequest) -> DoubaoTransport
     private let finalTimeout: Duration
     private let sendTimeout: Duration
@@ -66,17 +65,20 @@ actor DoubaoSession {
     private var pendingAudio: Data?
     private var stopping = false
 
-    init(configuration: ServiceConfiguration, key: String, appID: String? = nil, finalTimeout: Duration = .seconds(30), sendTimeout: Duration = .seconds(5),
+    init(configuration: ServiceConfiguration, key: String, finalTimeout: Duration = .seconds(30), sendTimeout: Duration = .seconds(5),
          makeTransport: @escaping @Sendable (URLRequest) -> DoubaoTransport = { DoubaoWebSocket(request: $0) }) {
-        self.configuration = configuration; self.key = key; self.appID = appID; self.finalTimeout = finalTimeout; self.sendTimeout = sendTimeout; self.makeTransport = makeTransport
+        self.configuration = configuration; self.key = key; self.finalTimeout = finalTimeout; self.sendTimeout = sendTimeout; self.makeTransport = makeTransport
     }
 
-    func start(polish: Bool = false, hotwords: [String] = []) async throws {
+    private var preview: SpeechPreview?
+
+    func start(polish: Bool = false, hotwords: [String] = [], preview: SpeechPreview? = nil) async throws {
+        self.preview = preview
         let interval = Performance.voice.beginInterval("ConnectASR")
         defer { Performance.voice.endInterval("ConnectASR", interval) }
         try Task.checkCancellation()
         guard terminal == nil, transport == nil else { throw CancellationError() }
-        let request = try Self.makeRequest(configuration: configuration, key: key, appID: appID)
+        let request = try Self.makeRequest(configuration: configuration, key: key)
         let transport = makeTransport(request)
         self.transport = transport
         watchdog = Task { [weak self] in
@@ -94,21 +96,13 @@ actor DoubaoSession {
         receiver = Task { [weak self] in await self?.receiveLoop() }
     }
 
-    static func makeRequest(configuration: ServiceConfiguration, key: String, appID: String?) throws -> URLRequest {
+    static func makeRequest(configuration: ServiceConfiguration, key: String) throws -> URLRequest {
         guard configuration.model == ASRProvider.doubao.defaultModel else {
             throw VoiceTextError.message("请开通豆包流式语音识别 2.0 小时版。")
         }
         guard !key.isEmpty else { throw VoiceTextError.message("请先保存豆包识别凭据。") }
         var request = URLRequest(url: try configuration.url(streaming: true), timeoutInterval: 10)
-        if let appID {
-            guard !appID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-                throw VoiceTextError.message("请填写豆包旧版控制台的 App ID。")
-            }
-            request.setValue(appID.trimmingCharacters(in: .whitespacesAndNewlines), forHTTPHeaderField: "X-Api-App-Key")
-            request.setValue(key, forHTTPHeaderField: "X-Api-Access-Key")
-        } else {
-            request.setValue(key, forHTTPHeaderField: "X-Api-Key")
-        }
+        request.setValue(key, forHTTPHeaderField: "X-Api-Key")
         request.setValue(configuration.model, forHTTPHeaderField: "X-Api-Resource-Id")
         request.setValue(UUID().uuidString, forHTTPHeaderField: "X-Api-Request-Id")
         return request
@@ -170,6 +164,8 @@ actor DoubaoSession {
                         throw VoiceTextError.noSpeech
                     }
                     complete(.success(text)); return
+                } else if let text = response.text {
+                    await preview?(text)
                 }
             }
         } catch { complete(.failure(error)) }

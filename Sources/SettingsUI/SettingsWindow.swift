@@ -38,13 +38,20 @@ private final class SettingsWindow: NSWindow {
 @MainActor
 final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     init(settings: AppSettings, session: SettingsSession) {
-        let window = SettingsWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 650),
-                              styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+        let window = SettingsWindow(contentRect: NSRect(x: 0, y: 0, width: 920, height: 634),
+                              styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
         window.title = "VoiceText"; window.minSize = NSSize(width: 760, height: 540)
+        window.titleVisibility = .hidden
+        window.isOpaque = false
+        window.backgroundColor = .clear
+        window.isMovableByWindowBackground = true
         window.titlebarAppearsTransparent = true; window.isReleasedWhenClosed = false
+        super.init(window: window)
         window.contentViewController = NSHostingController(rootView: SettingsRoot(settings: settings, session: session))
-        super.init(window: window); window.delegate = self; window.center()
+        window.delegate = self
+        window.center()
     }
+
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
     func windowWillClose(_ notification: Notification) {
         window?.contentViewController = nil
@@ -56,30 +63,141 @@ private enum SettingsPage: String, CaseIterable, Identifiable {
     case input = "输入", appearance = "外观", voice = "语音", reading = "朗读", history = "历史"
     var id: String { rawValue }
     var icon: String {
-        switch self { case .input: return "keyboard"; case .appearance: return "paintpalette"; case .voice: return "waveform"; case .reading: return "speaker.wave.2"; case .history: return "clock.arrow.circlepath" }
+        switch self { case .input: return "keyboard"; case .appearance: return "paintpalette"; case .voice: return "mic"; case .reading: return "speaker.wave.2"; case .history: return "clock.arrow.circlepath" }
+    }
+}
+
+private struct CompactSwitch: ToggleStyle {
+    var showsLabel = true
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    func makeBody(configuration: Configuration) -> some View {
+        Button { configuration.isOn.toggle() } label: {
+            HStack(spacing: 9) {
+                if showsLabel { configuration.label }
+                Capsule()
+                    .fill(configuration.isOn ? Color.indigo : Color.secondary.opacity(0.4))
+                    .frame(width: 31, height: 18)
+                    .overlay(alignment: configuration.isOn ? .trailing : .leading) {
+                        Circle().fill(.white).frame(width: 14, height: 14)
+                            .shadow(color: .black.opacity(0.15), radius: 1, y: 1).padding(2)
+                    }
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: configuration.isOn)
+            }.frame(minHeight: 24).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityRepresentation { Toggle(configuration).toggleStyle(.switch) }
+    }
+}
+
+struct SettingsAction: ButtonStyle {
+    var footer = false
+    @Environment(\.isEnabled) private var enabled
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: footer ? 13 : 12, weight: .medium))
+            .foregroundStyle(configuration.role == .destructive ? Color.red : Color.primary)
+            .padding(.horizontal, footer ? 14 : 10).frame(minHeight: footer ? 28 : 25)
+            .background(Color.primary.opacity(configuration.isPressed ? 0.16 : 0.08), in: Capsule())
+            .opacity(enabled ? 1 : 0.5)
+    }
+}
+
+private struct SettingsScroll<Content: View>: View {
+    @ViewBuilder let content: () -> Content
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16, content: content)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 24).padding(.bottom, 24)
+        }
+        .toggleStyle(CompactSwitch())
+        .labeledContentStyle(SettingsLabelStyle())
+    }
+}
+
+private struct SettingsLabelStyle: LabeledContentStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack {
+            configuration.label
+            Spacer()
+            configuration.content
+        }
+    }
+}
+
+struct SettingsGroup<Content: View>: View {
+    let title: String
+    var actionTitle: String? = nil
+    var action: (() -> Void)? = nil
+    var actionDisabled = false
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if !title.isEmpty {
+                HStack {
+                    Text(title).font(.system(size: 14, weight: .semibold))
+                    Spacer()
+                    if let actionTitle, let action {
+                        Button(actionTitle, action: action).controlSize(.small).disabled(actionDisabled)
+                    }
+                }.frame(minHeight: 23).padding(.horizontal, 6)
+            }
+            VStack(alignment: .leading, spacing: 8, content: content)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 14).padding(.vertical, 8)
+                .background(SettingsSurface(layer: .card))
+        }
     }
 }
 
 private struct SettingsRoot: View {
     @ObservedObject var settings: AppSettings
     @ObservedObject var session: SettingsSession
-    @State private var page: SettingsPage? = .input
+    @State private var page: SettingsPage = .input
+    @Environment(\.colorScheme) private var scheme
+
     var body: some View {
         HStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: 24) {
+            VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 10) {
                     Image(systemName: "character.cursor.ibeam").font(.system(size: 25, weight: .medium)).foregroundStyle(.indigo)
                     Text("VoiceText").font(.system(size: 16, weight: .semibold))
-                }.padding(.top, 20).padding(.horizontal, 18)
-                List(SettingsPage.allCases, selection: $page) { item in Label(item.rawValue, systemImage: item.icon).padding(.vertical, 5).tag(item) }
-                    .listStyle(.sidebar)
-                Text("原生输入 · 云端识别").font(.caption).foregroundStyle(.tertiary).padding(20)
-            }.frame(width: 190).background(.quaternary.opacity(0.25))
-            Divider()
+                }.padding(.top, 8).padding(.leading, 8).padding(.bottom, 18)
+                ForEach(SettingsPage.allCases) { item in
+                    let selected = page == item
+                    let tint: Color = scheme == .dark ? .white : .indigo
+                    Button { page = item } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: item.icon).font(.system(size: 16)).frame(width: 22)
+                            Text(item.rawValue).fontWeight(selected ? .semibold : .regular)
+                        }
+                        .padding(.horizontal, 12).frame(maxWidth: .infinity, minHeight: 37, alignment: .leading)
+                        .background(Capsule().fill(tint.opacity(selected ? 0.12 : 0)))
+                        .overlay(Capsule().strokeBorder(tint.opacity(selected ? 0.27 : 0), lineWidth: 1))
+                        .contentShape(Capsule())
+                    }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
+                }
+                Spacer()
+                Text("原生输入 · 云端识别").font(.caption).foregroundStyle(.secondary).padding(8)
+            }
+            .padding(12).frame(width: 188)
+            .background(SettingsSurface(layer: .sidebar))
             VStack(alignment: .leading, spacing: 0) {
-                Text((page ?? .input).rawValue).font(.system(size: 27, weight: .semibold))
-                    .padding(.horizontal, 28).padding(.top, 28).padding(.bottom, 16)
-                switch page ?? .input {
+                if page != .history {
+                    HStack {
+                        Text(page.rawValue).font(.system(size: 22, weight: .semibold))
+                        Spacer()
+                        if page == .voice {
+                            Toggle("语音输入", isOn: $settings.value.voiceEnabled)
+                                .disabled(session.busy)
+                        } else if page == .reading {
+                            Toggle("选区朗读", isOn: Binding(get: { settings.value.readSelection == true },
+                                                         set: { settings.value.readSelection = $0 }))
+                        }
+                    }.toggleStyle(CompactSwitch()).padding(.horizontal, 24).padding(.bottom, 16)
+                }
+                switch page {
                 case .input: InputSettings(settings: settings, engine: session)
                 case .appearance: AppearanceSettingsView(settings: settings)
                 case .voice: VoiceSettings(settings: settings, voice: session)
@@ -87,7 +205,41 @@ private struct SettingsRoot: View {
                 case .history: HistoryView(history: session.history, lastText: session.lastText)
                 }
             }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        }.tint(.indigo)
+            .padding(.top, 10)
+        }.font(.system(size: 13)).buttonStyle(SettingsAction())
+        .padding(.top, 26).padding(10).background(SettingsSurface(layer: .window)).ignoresSafeArea().tint(.indigo)
+    }
+}
+
+struct SettingsSegments<Value: Hashable>: View {
+    let title: String
+    @Binding var selection: Value
+    let items: [(String, Value)]
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(items, id: \.1) { item in
+                let selected = item.1 == selection
+                Button { selection = item.1 } label: {
+                    Text(item.0).font(.system(size: 12, weight: selected ? .semibold : .medium))
+                        .foregroundStyle(selected ? Color.primary : .secondary)
+                        .padding(.horizontal, 10).frame(height: 25)
+                        .background {
+                            if selected {
+                                RoundedRectangle(cornerRadius: 7)
+                                    .fill(scheme == .dark ? Color(white: 0.37) : .white)
+                                    .overlay(RoundedRectangle(cornerRadius: 7)
+                                        .strokeBorder(.white.opacity(scheme == .dark ? 0.22 : 0), lineWidth: 0.8))
+                                    .shadow(color: .black.opacity(0.16), radius: 2, y: 1)
+                            }
+                        }.contentShape(Rectangle())
+                }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
+            }
+        }.padding(3)
+        .background(Color.primary.opacity(0.065), in: RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.quaternary))
+        .accessibilityElement(children: .contain).accessibilityLabel(title)
     }
 }
 
@@ -96,70 +248,59 @@ private struct InputSettings: View {
     @ObservedObject var engine: SettingsSession
     @State private var message = ""
     var body: some View {
-        Form {
-            Section {
+        SettingsScroll {
+            SettingsGroup(title: "全拼") {
                 if !engine.ready {
                     LabeledContent("全拼", value: engine.error ?? "正在准备词库…")
                 }
                 LabeledContent("简繁切换") {
-                    HStack(spacing: 0) {
-                        scriptButton("简体", simplified: true)
-                        scriptButton("繁体", simplified: false)
-                    }
-                    .background(.quaternary, in: RoundedRectangle(cornerRadius: 6))
-                    .accessibilityElement(children: .contain)
-                    .accessibilityLabel("简繁切换")
+                    SettingsSegments(title: "简繁切换", selection: $settings.value.simplified,
+                                     items: [("简体", true), ("繁体", false)])
                 }
-                Toggle("使用英文标点", isOn: $settings.value.asciiPunctuation)
-                Button("打开用户词典目录") { NSWorkspace.shared.open(AppPaths.rime) }
+                Divider()
+                LabeledContent("使用英文标点") {
+                    Toggle("使用英文标点", isOn: $settings.value.asciiPunctuation).toggleStyle(CompactSwitch(showsLabel: false))
+                }
+                Divider()
+                LabeledContent("用户词典") {
+                    Button("打开目录 ↗") { NSWorkspace.shared.open(AppPaths.rime) }
+                }
             }
-            Section("快捷键") {
-                LabeledContent("切换中英文", value: "Shift ⇧（左 / 右均可）")
+            SettingsGroup(title: "快捷键") {
+                LabeledContent("切换中英文") {
+                    Text("⇧ Shift").padding(.horizontal, 10).frame(height: 26)
+                        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(.quaternary))
+                        .help("左、右 Shift 均可")
+                }
             }
-            Section("系统设置") {
-                Text("注册后，在系统键盘设置中添加 VoiceText。").font(.callout)
-                HStack {
-                    Button("注册输入法") { do { try InputInstaller.install(); message = "" } catch { message = error.localizedDescription } }
-                    Button("打开键盘设置") { InputInstaller.openSystemSettings() }
+            SettingsGroup(title: "系统设置") {
+                LabeledContent("输入法") {
+                    Button("注册输入法") {
+                        do { try InputInstaller.install(); message = "" }
+                        catch { message = error.localizedDescription }
+                    }.help("注册后，在系统键盘设置中添加 VoiceText。")
+                    Button("打开键盘设置 ↗") { InputInstaller.openSystemSettings() }
                 }
                 if !message.isEmpty { Text(message).font(.caption).foregroundStyle(.secondary) }
+                Divider()
                 LabeledContent("辅助功能") {
                     if let allowed = engine.accessibility {
+                        Circle().fill(allowed ? Color.green : .orange).frame(width: 6, height: 6)
                         Text(allowed ? "已允许" : "未允许").foregroundStyle(.secondary)
                     }
-                    Button("打开辅助功能设置") {
+                    Button("打开辅助功能设置 ↗") {
                         NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
                     }
                 }
-                Text("全局听写和选区朗读需要允许 VoiceText 使用辅助功能。").font(.caption).foregroundStyle(.secondary)
             }
-        }.formStyle(.grouped)
+            Text("全局听写和选区朗读需要辅助功能权限。").font(.system(size: 12)).foregroundStyle(.secondary).padding(.leading, 6)
+        }
             .onAppear { engine.refreshPermissions() }
             .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
                 engine.refreshPermissions()
             }
     }
 
-    private func scriptButton(_ title: String, simplified: Bool) -> some View {
-        let selected = settings.value.simplified == simplified
-        return Button {
-            settings.value.simplified = simplified
-        } label: {
-            Text(title)
-                .font(.system(size: 13))
-                .foregroundStyle(selected ? Color.white : Color.primary)
-                .frame(width: 50, height: 24)
-                .background {
-                    if selected {
-                        RoundedRectangle(cornerRadius: 6)
-                            .fill(Color(red: 95.0 / 255, green: 83.0 / 255, blue: 239.0 / 255))
-                    }
-                }
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(selected ? .isSelected : [])
-    }
 }
 
 private protocol ShortcutButtonView: NSViewRepresentable where NSViewType == ShortcutRecorderButton {}
@@ -167,7 +308,7 @@ private protocol ShortcutButtonView: NSViewRepresentable where NSViewType == Sho
 @MainActor private extension ShortcutButtonView {
     func shortcutSize() -> some View {
         // Let the label set the row height while keeping the full button clickable.
-        Color.clear.frame(width: 175, height: 16).overlay { self.frame(height: 22) }
+        Color.clear.frame(width: 124, height: 22).overlay { self.frame(height: 22) }.help("点击设置快捷键")
     }
 
     func makeNSView(context: Context) -> ShortcutRecorderButton {
@@ -194,7 +335,7 @@ private struct ShortcutRecorder: ShortcutButtonView {
             value.voiceKeyCode = code; value.voiceModifiers = 0; value.voiceKeyName = name
             settings.value = value
         }
-        if !button.listening { button.title = button.savedTitle + " · 点击设置" }
+        if !button.listening { button.title = button.savedTitle }
     }
 }
 
@@ -285,35 +426,53 @@ private final class ShortcutRecorderButton: NSButton {
             title = "该键已用于朗读"; return
         }
         stopRecording()
-        savedTitle = name; title = name + " · 点击设置"
+        savedTitle = name; title = name
         onCapture?(code, name)
         window?.makeFirstResponder(nil)
     }
 
     private func stopRecording() {
         if listening { SettingsSession.shared.recordShortcut(false) }
-        listening = false; tracker.reset(); title = savedTitle + " · 点击设置"
+        listening = false; tracker.reset(); title = savedTitle
     }
 }
 
 private struct AppearanceSettingsView: View {
     @ObservedObject var settings: AppSettings
     var body: some View {
-        Form {
-            Section("主题与文字") {
-                    Picker("主题", selection: $settings.value.appearance.theme) { Text("跟随系统").tag(ThemeMode.system); Text("浅色").tag(ThemeMode.light); Text("深色").tag(ThemeMode.dark) }
-                    Picker("候选布局", selection: $settings.value.appearance.layout) { Text("横排").tag(CandidateLayout.horizontal); Text("竖排").tag(CandidateLayout.vertical) }
-                    Picker("字体", selection: $settings.value.appearance.fontName) {
-                        Text("苹方").tag("PingFangSC-Regular"); Text("宋体").tag("SongtiSC-Regular"); Text("系统字体").tag("")
-                    }
-                    SliderRow(title: "字号", value: $settings.value.appearance.fontSize, range: 13...28)
-                }
-            Section("实时预览") {
-                ScrollView(.horizontal) {
-                    CandidatePreview(style: settings.value.appearance).fixedSize()
-                }.fixedSize(horizontal: false, vertical: true)
+        SettingsScroll {
+            SettingsGroup(title: "实时预览") {
+                ViewThatFits(in: .horizontal) {
+                    preview
+                    ScrollView(.horizontal) { preview }
+                }.frame(maxWidth: .infinity).padding(.vertical, 20)
             }
-        }.formStyle(.grouped)
+            SettingsGroup(title: "主题与文字") {
+                LabeledContent("候选窗主题") {
+                    SettingsSegments(title: "候选窗主题", selection: $settings.value.appearance.theme,
+                                     items: [("跟随系统", .system), ("浅色", .light), ("深色", .dark)])
+                }
+                Divider()
+                LabeledContent("候选布局") {
+                    SettingsSegments(title: "候选布局", selection: $settings.value.appearance.layout,
+                                     items: [("横排", .horizontal), ("竖排", .vertical)])
+                }
+                Divider()
+                LabeledContent("字体") {
+                    Picker("字体", selection: $settings.value.appearance.fontName) {
+                        Text("苹方").tag("PingFangSC-Regular")
+                        Text("宋体").tag("SongtiSC-Regular")
+                        Text("系统字体").tag("")
+                    }.labelsHidden().fixedSize().tint(.primary)
+                }
+                Divider()
+                SliderRow(title: "字号", value: $settings.value.appearance.fontSize, range: 13...28)
+            }
+        }
+    }
+
+    private var preview: some View {
+        CandidatePreview(style: settings.value.appearance).fixedSize()
     }
 }
 
@@ -354,7 +513,7 @@ private struct SpeechVocabularySettings: View {
     var body: some View {
         let entries = SpeechHotwords.entries(in: text)
         let active = Set(SpeechHotwords(text, provider: provider).words)
-        Section("热词") {
+        SettingsGroup(title: "热词") {
             HStack {
                 Text("输入词或短语")
                     .accessibilityHidden(true)
@@ -609,6 +768,63 @@ private struct VocabularyTagLayout: Layout {
     }
 }
 
+struct SoundBanner<Content: View>: View {
+    @ViewBuilder let content: () -> Content
+    private let colors = VoiceCapsuleStyle.colors.map { Color(nsColor: $0) }
+
+    var body: some View {
+        ZStack {
+            LinearGradient(colors: [.indigo.opacity(0.18), .purple.opacity(0.15), .pink.opacity(0.19)],
+                           startPoint: .leading, endPoint: .trailing)
+            Canvas { context, size in
+                context.scaleBy(x: size.width / 750, y: size.height / 120)
+                for index in 0..<36 {
+                    let u = CGFloat(index) / 35
+                    var path = Path()
+                    path.move(to: CGPoint(x: -10, y: 37 + u * 55))
+                    path.addCurve(to: CGPoint(x: 213, y: 63), control1: CGPoint(x: 75, y: 180 - u * 158),
+                                  control2: CGPoint(x: 114, y: -45 + u * 151))
+                    path.addCurve(to: CGPoint(x: 510, y: 60), control1: CGPoint(x: 312, y: 171 - u * 151),
+                                  control2: CGPoint(x: 415, y: 88))
+                    path.addCurve(to: CGPoint(x: 760, y: 35 + 64 * u), control1: CGPoint(x: 605, y: 32),
+                                  control2: CGPoint(x: 620, y: 177 - 200 * u))
+                    context.stroke(path, with: .linearGradient(Gradient(colors: colors), startPoint: .zero,
+                                                             endPoint: CGPoint(x: 750, y: 0)), lineWidth: 1)
+                }
+            }.opacity(0.26)
+            content().shadow(color: .black.opacity(0.15), radius: 7, y: 3)
+        }.frame(height: 102).clipped()
+    }
+}
+
+private struct RecordingExample: View {
+    let expanded: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private let colors = VoiceCapsuleStyle.colors.map { Color(nsColor: $0) }
+
+    var body: some View {
+        SoundBanner {
+            HStack(spacing: 12) {
+                TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion)) { time in
+                    let phase = reduceMotion ? 0 : time.date.timeIntervalSinceReferenceDate * 6
+                    HStack(spacing: 3) {
+                        ForEach(colors.indices, id: \.self) { i in
+                            Capsule().fill(colors[i]).frame(width: 3, height: VoiceCapsuleStyle.barHeight(index: i, phase: phase, amplitude: 0.72))
+                        }
+                    }
+                }.frame(width: 27, height: 26)
+                if expanded { Text("今天阳光真好，出去散散步吧。").font(.system(size: 15)) }
+                Text("00:03").monospacedDigit().opacity(0.72)
+            }
+            .foregroundStyle(VoiceCapsuleStyle.ink)
+            .padding(.horizontal, 18).frame(height: 48)
+            .background(Color(nsColor: VoiceCapsuleStyle.background), in: Capsule())
+            .animation(.easeInOut(duration: reduceMotion ? 0 : 0.25), value: expanded)
+        }
+        .accessibilityLabel("录音浮窗示例")
+    }
+}
+
 private struct VoiceSettings: View {
     @ObservedObject var settings: AppSettings
     @ObservedObject var voice: SettingsSession
@@ -624,56 +840,46 @@ private struct VoiceSettings: View {
     @State private var message = ""
 
     var body: some View {
-        Form {
-            Section("语音输入") {
-                Toggle("启用语音输入", isOn: $settings.value.voiceEnabled)
-            }
-            Section("语音识别") {
+        SettingsScroll {
+            VStack(spacing: 0) {
+                RecordingExample(expanded: settings.value.previewEnabled)
+                HStack {
+                    microphoneStatus
+                    Spacer()
+                    if voice.canCancel { Button("取消") { voice.cancel() } }
+                    if voice.busy { ProgressView().controlSize(.small) }
+                    Button(voice.phase == .recording ? "结束录音" : "测试录音") { voice.toggleTest() }
+                        .disabled(!settings.value.voiceEnabled || testingConnection || (voice.busy && voice.phase != .recording))
+                }.padding(.horizontal, 14).frame(minHeight: 41)
+                if !voice.status.isEmpty { Text(voice.status).font(.caption).foregroundStyle(.secondary).padding(.bottom, 8) }
+            }.background(SettingsSurface(layer: .card)).clipShape(RoundedRectangle(cornerRadius: 15))
+            HStack(alignment: .top, spacing: 14) {
                 ProviderRow(current: .cloud(settings.value.provider), open: openProviderSheet)
-            }
-            Section("快捷键") {
-                LabeledContent("开始 / 结束语音") {
-                    ShortcutRecorder(settings: settings).shortcutSize()
+                    .disabled(voice.busy)
+                SettingsGroup(title: "听写控制", actionTitle: "恢复默认",
+                              action: { settings.value.resetVoiceShortcut() },
+                              actionDisabled: settings.value.readingUsesKey(SettingsValue.defaultVoiceKey)) {
+                    HStack {
+                        Text("快捷键")
+                        Spacer()
+                        ShortcutRecorder(settings: settings).shortcutSize()
+                    }.help("开始或结束语音，按 Esc 取消设置或录音。")
+                    Divider()
+                    HStack {
+                        Text("流式预览")
+                        Spacer()
+                        Toggle("流式预览", isOn: $settings.value.previewEnabled)
+                            .toggleStyle(CompactSwitch(showsLabel: false)).disabled(voice.busy)
+                    }
                 }
-                let conflict = settings.value.readingUsesKey(SettingsValue.defaultVoiceKey)
-                Button("恢复默认") { settings.value.resetVoiceShortcut() }
-                    .disabled(conflict)
-                    .help(conflict ? "右 Option 已用于朗读，请先修改朗读快捷键。" : "恢复为右 Option")
-                Text("按 Esc 取消设置或录音。").font(.caption).foregroundStyle(.secondary)
             }
             SpeechVocabularySettings(text: Binding(get: { settings.value.speechHotwords ?? "" },
                                                    set: { settings.value.speechHotwords = $0 }),
                                      provider: settings.value.provider)
-            Section("麦克风与录音测试") {
-                HStack {
-                    switch voice.microphone {
-                    case .authorized:
-                        Label("麦克风已授权", systemImage: "checkmark.circle.fill")
-                    case .denied:
-                        Label("未允许 VoiceText 使用麦克风", systemImage: "mic.slash")
-                        Spacer()
-                        Button("打开麦克风设置") {
-                            NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone")!)
-                        }
-                    case .restricted:
-                        Label("麦克风受系统限制", systemImage: "mic.slash")
-                    case .notDetermined:
-                        Label("需要麦克风授权", systemImage: "mic")
-                        Spacer()
-                        Button("启用麦克风") { voice.requestMicrophone() }
-                    default:
-                        Text("正在检查麦克风权限…")
-                    }
+            SettingsGroup(title: "文本整理") {
+                LabeledContent("识别后整理标点和口误") {
+                    Toggle("识别后整理标点和口误", isOn: $settings.value.cleanupEnabled).toggleStyle(CompactSwitch(showsLabel: false))
                 }
-                HStack {
-                    Button(voice.phase == .recording ? "结束录音" : "测试录音") { voice.toggleTest() }.disabled(!settings.value.voiceEnabled || testingConnection || (voice.busy && voice.phase != .recording))
-                    if voice.canCancel { Button("取消") { voice.cancel() } }
-                    if voice.busy { ProgressView().controlSize(.small) }
-                    if !voice.status.isEmpty { Text(voice.status).font(.caption).foregroundStyle(.secondary) }
-                }
-            }
-            Section("文本整理") {
-                Toggle("识别后整理标点和口误", isOn: $settings.value.cleanupEnabled)
                 if settings.value.cleanupEnabled {
                     TextField("文本整理接口完整地址", text: $settings.value.cleanup.endpoint)
                     TextField("文本模型名称", text: $settings.value.cleanup.model)
@@ -683,7 +889,7 @@ private struct VoiceSettings: View {
                 }
             }
             if !message.isEmpty { Text(message).font(.caption).foregroundStyle(.secondary) }
-        }.formStyle(.grouped)
+        }
             .sheet(isPresented: $showingProviderSheet) { providerSheet }
             .onAppear { voice.refreshPermissions() }
             .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
@@ -713,13 +919,36 @@ private struct VoiceSettings: View {
             }
     }
 
+    private var microphoneStatus: some View {
+        HStack {
+            switch voice.microphone {
+            case .authorized:
+                Label("麦克风已授权", systemImage: "checkmark.circle.fill")
+            case .denied:
+                Label("未允许 VoiceText 使用麦克风", systemImage: "mic.slash")
+                Spacer()
+                Button("打开麦克风设置") {
+                    NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone")!)
+                }
+            case .restricted:
+                Label("麦克风受系统限制", systemImage: "mic.slash")
+            case .notDetermined:
+                Label("需要麦克风授权", systemImage: "mic")
+                Spacer()
+                Button("启用麦克风") { voice.requestMicrophone() }
+            default:
+                Text("正在检查麦克风权限…")
+            }
+        }
+    }
+
     private func openProviderSheet(_ provider: ProviderChoice?) {
         inspectedProvider = provider
         showingProviderSheet = true
     }
 
     private var providerSheet: some View {
-        ProviderSheet(providers: ASRProvider.allCases.map(ProviderChoice.cloud),
+        ProviderSheet(title: "选择语音识别服务", providers: ASRProvider.allCases.map(ProviderChoice.cloud),
                       current: .cloud(settings.value.provider), inspectedProvider: $inspectedProvider,
                       busy: voice.busy || testingConnection, select: { choice in
             if let provider = choice.provider { settings.value.provider = provider }
@@ -729,33 +958,25 @@ private struct VoiceSettings: View {
     }
 
     private func providerSettings(for provider: ASRProvider) -> some View {
-        Form {
-            Section {
+        VStack(alignment: .leading, spacing: 12) {
+            Group {
                 LabeledContent("模型名称", value: provider.modelTitle)
                 LabeledContent("模型 ID", value: provider.modelID)
                 switch provider {
                 case .qwen:
                     LabeledContent("地域", value: "华北2（北京）")
-                    TextField("业务空间 ID", text: Binding(get: { settings.value.qwenWorkspaceID ?? "" }, set: { settings.value.qwenWorkspaceID = $0 }))
+                    ProviderField(title: "业务空间 ID", text: Binding(get: { settings.value.qwenWorkspaceID ?? "" }, set: { settings.value.qwenWorkspaceID = $0 }))
                 case .tencent:
-                    TextField("AppID", text: Binding(get: { settings.value.tencentAppID ?? "" }, set: { settings.value.tencentAppID = $0 }))
-                    TextField("SecretId", text: Binding(get: { settings.value.tencentSecretID ?? "" }, set: { settings.value.tencentSecretID = $0 }))
+                    ProviderField(title: "AppID", text: Binding(get: { settings.value.tencentAppID ?? "" }, set: { settings.value.tencentAppID = $0 }))
+                    ProviderField(title: "SecretId", text: Binding(get: { settings.value.tencentSecretID ?? "" }, set: { settings.value.tencentSecretID = $0 }))
                 case .xunfei:
-                    TextField("AppID", text: Binding(get: { settings.value.xunfeiAppID ?? "" }, set: { settings.value.xunfeiAppID = $0 }))
-                case .doubao:
-                    Picker("控制台鉴权", selection: Binding(get: { settings.value.doubaoLegacyAuth ?? false }, set: { settings.value.doubaoLegacyAuth = $0 })) {
-                        Text("新版控制台").tag(false)
-                        Text("旧版控制台").tag(true)
-                    }
-                    if settings.value.doubaoLegacyAuth == true {
-                        TextField("App ID", text: Binding(get: { settings.value.doubaoAppID ?? "" }, set: { settings.value.doubaoAppID = $0 }))
-                    }
-                case .baidu, .soniox:
+                    ProviderField(title: "AppID", text: Binding(get: { settings.value.xunfeiAppID ?? "" }, set: { settings.value.xunfeiAppID = $0 }))
+                case .doubao, .baidu, .soniox:
                     EmptyView()
                 }
-                SecureField(asrKeyLabel(for: provider), text: $asrKey)
+                ProviderField(title: asrKeyLabel(for: provider), text: $asrKey, secret: true)
                 if provider == .xunfei {
-                    SecureField("APIKey", text: $xunfeiAPIKey)
+                    ProviderField(title: "APIKey", text: $xunfeiAPIKey, secret: true)
                 }
                 if provider == .qwen {
                     Toggle("文本润色", isOn: Binding(get: { settings.value.qwenPolish ?? false },
@@ -764,12 +985,14 @@ private struct VoiceSettings: View {
                     Toggle("语义顺滑", isOn: Binding(get: { settings.value.doubaoPolish ?? false },
                                                    set: { settings.value.doubaoPolish = $0 }))
                 }
+                Divider()
                 HStack {
                     Button("保存密钥") {
                         resetConnectionResult()
                         saveASRCredentials()
                     }
                     .disabled(testingConnection)
+                    Spacer()
                     Button(testingConnection ? "连接中…" : "测试连接") { testConnection() }
                         .disabled(voice.busy || testingConnection)
                     if connectionPassed {
@@ -789,11 +1012,10 @@ private struct VoiceSettings: View {
                 if provider == .doubao {
                     Text("使用小时版，按语音时长计费。").font(.caption).foregroundStyle(.secondary)
                 } else if provider == .xunfei {
-                    Text("单次录音最长 60 秒。").font(.caption).foregroundStyle(.secondary)
+                    Text("单次录音最长 60 秒。实时预览需开通动态修正。").font(.caption).foregroundStyle(.secondary)
                 }
             }
         }
-        .formStyle(.grouped)
     }
 
     private var providerConfiguration: SettingsValue {
@@ -807,7 +1029,7 @@ private struct VoiceSettings: View {
     private var connectionInputs: [String] {
         let value = providerConfiguration
         switch value.provider {
-        case .doubao: return [value.asrAccount, value.doubaoAppID ?? "", String(value.doubaoPolish ?? false), asrKey]
+        case .doubao: return [value.asrAccount, String(value.doubaoPolish ?? false), asrKey]
         case .qwen: return [value.asrAccount, value.qwenWorkspaceID ?? "", String(value.qwenPolish ?? false), asrKey]
         case .tencent: return [value.asrAccount, value.tencentAppID ?? "", value.tencentSecretID ?? "", asrKey]
         case .xunfei: return [value.asrAccount, value.xunfeiAppID ?? "", xunfeiAPIKey, asrKey]
@@ -822,8 +1044,7 @@ private struct VoiceSettings: View {
 
     private func asrKeyLabel(for provider: ASRProvider) -> String {
         switch provider {
-        case .doubao: return settings.value.doubaoLegacyAuth == true ? "Access Token" : "API Key"
-        case .qwen, .baidu, .soniox: return "API Key"
+        case .doubao, .qwen, .baidu, .soniox: return "API Key"
         case .tencent: return "SecretKey"
         case .xunfei: return "APISecret"
         }
@@ -893,31 +1114,100 @@ private enum ProviderChoice: Hashable {
 
     var title: String { provider?.title ?? "macOS 系统" }
 
+    var readingModelTitle: String {
+        switch self {
+        case .system: "系统语音合成"
+        case .cloud(.qwen): "千问语音合成 3.1 Flash"
+        case .cloud(.tencent): "超自然大模型 2.0"
+        case .cloud(.doubao): "豆包语音合成 3.0"
+        case .cloud(let provider): provider.modelTitle
+        }
+    }
+
     @ViewBuilder var icon: some View {
         if let provider { SpeechProviderIcon(provider: provider) }
-        else { Image(systemName: "apple.logo").font(.title2).foregroundStyle(.indigo).frame(width: 32, height: 32) }
+        else { Image(systemName: "apple.logo").font(.title2).foregroundStyle(.primary).frame(width: 32, height: 32) }
     }
 }
 
 private struct ProviderRow: View {
     let current: ProviderChoice
+    var reading = false
+    var subtitle: String? = nil
     let open: (ProviderChoice?) -> Void
 
     var body: some View {
-        HStack(spacing: 12) {
-            SpeechProviderCard(provider: current, selected: true) {
-                open(current)
+        SettingsGroup(title: reading ? "语音合成" : "识别服务", actionTitle: "切换", action: { open(nil) }) {
+            Button { open(current) } label: {
+                HStack(spacing: 10) {
+                    current.icon
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(current.title).fontWeight(.medium)
+                        if let subtitle {
+                            Text(subtitle).font(.system(size: 12)).foregroundStyle(.secondary)
+                        } else if !reading, let provider = current.provider {
+                            Text(provider.modelTitle).font(.system(size: 12)).foregroundStyle(.secondary)
+                        }
+                    }
+                    Spacer(minLength: 4)
+                    Image(systemName: "chevron.right").foregroundStyle(.secondary)
+                }.frame(maxWidth: .infinity, minHeight: 61).contentShape(Rectangle())
+            }.buttonStyle(.plain)
+        }
+    }
+}
+
+private struct ProviderField: View {
+    let title: String
+    @Binding var text: String
+    var secret = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(title)
+            Group {
+                if secret { SecureField(title, text: $text) }
+                else { TextField(title, text: $text) }
             }
-            Button("更多...") {
-                open(nil)
+            .labelsHidden().textFieldStyle(.plain)
+            .padding(.horizontal, 11).frame(height: 35)
+            .background(.background.opacity(0.6), in: RoundedRectangle(cornerRadius: 8))
+            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(.primary.opacity(0.14)))
+        }
+    }
+}
+
+private struct ProviderDetails<Content: View>: View {
+    @ViewBuilder let content: () -> Content
+    @State private var bounds = CGRect.zero
+    private let maxHeight: CGFloat = 310
+
+    var body: some View {
+        let height = bounds.height > 0 ? min(bounds.height, maxHeight) : maxHeight
+        ScrollView(.vertical, showsIndicators: false) {
+            content()
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(3)
+                .padding(.trailing, 6)
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .scrollView) } action: { bounds = $0 }
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .scrollIndicators(.never)
+        .frame(height: height)
+        .overlay(alignment: .topTrailing) {
+            if bounds.height > height + 1 {
+                let scale = height / bounds.height
+                Capsule().fill(.secondary.opacity(0.5))
+                    .frame(width: 3, height: height * scale)
+                    .offset(y: min(max(0, -bounds.minY * scale), height * (1 - scale)))
+                    .allowsHitTesting(false)
             }
-            .fixedSize()
-            .accessibilityLabel("更多服务商")
         }
     }
 }
 
 private struct ProviderSheet<Detail: View>: View {
+    let title: String
     let providers: [ProviderChoice]
     let current: ProviderChoice
     @Binding var inspectedProvider: ProviderChoice?
@@ -925,89 +1215,67 @@ private struct ProviderSheet<Detail: View>: View {
     let select: (ProviderChoice) -> Void
     @ViewBuilder let detail: (ProviderChoice) -> Detail
     @Environment(\.dismiss) private var dismiss
-    private let providerColumns = Array(repeating: GridItem(.flexible(), spacing: 10), count: 2)
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        let providerListTitle = "模型 API 服务商"
-        return VStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: 16) {
-                if let provider = inspectedProvider {
-                    Button {
-                        inspectedProvider = nil
-                    } label: {
-                        Label(providerListTitle, systemImage: "chevron.left")
-                    }
-                    .buttonStyle(.borderless)
-                    .foregroundStyle(Color.indigo)
-
-                    HStack(spacing: 10) {
-                        provider.icon
-                        providerSheetTitle(provider.title)
-                    }
-                } else {
-                    providerSheetTitle(providerListTitle)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 20)
-            .padding(.top, 20)
-
-            if let provider = inspectedProvider {
-                detail(provider)
-            } else {
-                providerList
-            }
-
-            Divider()
-            HStack(spacing: 8) {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack {
+                Text(inspectedProvider == nil ? title : "服务商设置")
+                    .font(.system(size: 19, weight: .semibold)).accessibilityAddTraits(.isHeader)
                 Spacer()
-                Button(inspectedProvider == current ? "完成" : "关闭") {
+                Button { dismiss() } label: {
+                    Image(systemName: "xmark").frame(width: 24, height: 24).contentShape(Rectangle())
+                }.buttonStyle(.plain).keyboardShortcut(.cancelAction).accessibilityLabel("关闭")
+            }
+            if let provider = inspectedProvider {
+                HStack(spacing: 11) {
+                    provider.icon
+                    Text(provider.title).fontWeight(.semibold)
+                }
+                ProviderDetails {
+                    detail(provider)
+                }
+                .id(provider)
+            } else {
+                Text("选择服务商，查看模型并配置连接。").foregroundStyle(.secondary)
+                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
+                    ForEach(providers, id: \.self) { provider in
+                        SpeechProviderCard(provider: provider, selected: provider == current) {
+                            inspectedProvider = provider
+                        }
+                    }
+                }
+            }
+            HStack(spacing: 10) {
+                Spacer()
+                if inspectedProvider != nil {
+                    Button("返回列表") { inspectedProvider = nil }
+                        .buttonStyle(SettingsAction(footer: true)).disabled(busy)
+                }
+                let switching = inspectedProvider != nil && inspectedProvider != current
+                Button {
+                    if let provider = inspectedProvider, switching { select(provider) }
                     dismiss()
-                }
-                .keyboardShortcut(.cancelAction)
-
-                if let provider = inspectedProvider, provider != current {
-                    Button("使用此服务商") {
-                        select(provider)
-                        dismiss()
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(busy)
-                }
-            }
-            .padding(16)
+                } label: {
+                    Text(switching ? "使用此服务商" : "完成")
+                        .fontWeight(.medium).padding(.horizontal, 14).frame(height: 28)
+                        .foregroundStyle(Color(nsColor: .windowBackgroundColor))
+                        .background(Color.primary, in: Capsule())
+                }.buttonStyle(.plain).disabled(busy && switching)
+            }.padding(.top, 5)
         }
-        .frame(width: 540, height: 470)
-        .tint(.indigo)
+        .padding(23).frame(width: 476)
+        .buttonStyle(SettingsAction()).toggleStyle(CompactSwitch())
+        .labeledContentStyle(SettingsLabelStyle())
+        .font(.system(size: 13))
+        .presentationBackground(scheme == .dark ? Color(white: 0.13) : Color(red: 0.975, green: 0.978, blue: 1))
     }
-
-    private func providerSheetTitle(_ title: String) -> some View {
-        Text(title)
-            .font(.title2.weight(.semibold))
-            .accessibilityAddTraits(.isHeader)
-    }
-
-    private var providerList: some View {
-        ScrollView {
-            LazyVGrid(columns: providerColumns, spacing: 10) {
-                ForEach(providers, id: \.self) { provider in
-                    let selected = provider == current
-                    SpeechProviderCard(provider: provider, selected: selected) {
-                        inspectedProvider = provider
-                    }
-                }
-            }
-            .padding(20)
-        }
-    }
-
 }
 
 private struct SpeechProviderCard: View {
     let provider: ProviderChoice
     let selected: Bool
     let action: () -> Void
-    @Environment(\.isEnabled) private var isEnabled
     @State private var hovering = false
 
     var body: some View {
@@ -1015,52 +1283,20 @@ private struct SpeechProviderCard: View {
         Button(action: action) {
             HStack(spacing: 10) {
                 provider.icon
-                Text(provider.title)
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(.primary)
-                Spacer(minLength: 4)
+                Text(provider.title).fontWeight(.medium)
+                Spacer(minLength: 2)
+                if selected { Image(systemName: "checkmark").fontWeight(.semibold) }
             }
-            .padding(.trailing, 26)
-            .overlay(alignment: .trailing) {
-                Group {
-                    if selected {
-                        Image(systemName: "checkmark.circle.fill")
-                            .resizable()
-                            .scaledToFit()
-                            .fontWeight(.semibold)
-                            .foregroundStyle(Color.indigo)
-                            .frame(width: 14, height: 14)
-                    } else {
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                .frame(width: 16, height: 16)
-                .allowsHitTesting(false)
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
-            .background {
-                shape.fill(Color(nsColor: .controlBackgroundColor))
-                shape.fill(Color.indigo.opacity(backgroundOpacity))
-            }
-            .overlay {
-                shape.strokeBorder(selected ? Color.indigo.opacity(0.55) : Color(nsColor: .separatorColor))
-            }
+            .padding(.horizontal, 13).frame(height: 60)
+            .background(shape.fill(Color.indigo.opacity((selected ? 0.10 : 0) + (hovering ? 0.06 : 0))))
+            .overlay(shape.strokeBorder(selected ? Color.indigo : .primary.opacity(0.14)))
             .contentShape(shape)
-            .opacity(isEnabled ? 1 : 0.5)
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
         .accessibilityLabel(provider.title)
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityHint("打开服务商设置")
-    }
-
-    private var backgroundOpacity: Double {
-        let selection = selected ? 0.08 : 0
-        return isEnabled && hovering ? selection + 0.06 : selection
     }
 }
 
@@ -1072,10 +1308,8 @@ private struct SpeechProviderIcon: View {
             .renderingMode(.template)
             .resizable()
             .scaledToFit()
-            .foregroundStyle(Color.indigo)
-            .frame(width: 18, height: 18)
-            .frame(width: 32, height: 32)
-            .background(Color.indigo.opacity(0.11), in: RoundedRectangle(cornerRadius: 8))
+            .foregroundStyle(.primary)
+            .frame(width: 29, height: 29)
             .accessibilityHidden(true)
     }
 }
@@ -1091,32 +1325,34 @@ private struct HistoryView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("仅保存文字，不保存录音").font(.caption).foregroundStyle(.secondary)
+                Text("历史").font(.system(size: 22, weight: .semibold))
                 Spacer()
                 Button("刷新") { Task { await load() } }
                 Button("清空历史", role: .destructive) { confirmClear = true }.disabled(records.isEmpty)
             }
+            Text("仅保存文字，不保存录音").font(.system(size: 14, weight: .semibold)).padding(.leading, 6)
             if !error.isEmpty { Text(error).foregroundStyle(.red).font(.caption) }
             if records.isEmpty {
                 VStack(spacing: 12) { Image(systemName: "text.bubble").font(.system(size: 36)).foregroundStyle(.tertiary); Text("还没有语音记录").font(.headline); Text("在语音页完成一次录音，结果就会保存在这里。").foregroundStyle(.secondary) }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollView {
-                    LazyVStack(spacing: 12) {
+                    LazyVStack(spacing: 0) {
                         ForEach(records) { record in
+                            if record.id != records.first?.id { Divider().padding(.horizontal, 14) }
                             VStack(alignment: .leading, spacing: 10) {
                                 HStack {
                                     Text(record.createdAt, format: .dateTime.month().day().hour().minute()).font(.caption).foregroundStyle(.secondary)
                                     Text(ASRProvider(rawValue: record.provider)?.title ?? record.provider).font(.caption).foregroundStyle(.secondary)
                                     Spacer()
                                     Button("复制") { copy(record.finalText) }.buttonStyle(.borderless)
-                                    Button(role: .destructive) { Task { do { try await history.delete(id: record.id); await load() } catch { self.error = error.localizedDescription } } } label: { Image(systemName: "trash") }.buttonStyle(.borderless)
+                                    Button(role: .destructive) { Task { do { try await history.delete(id: record.id); await load() } catch { self.error = error.localizedDescription } } } label: { Image(systemName: "trash").foregroundStyle(.red) }.buttonStyle(.borderless)
                                 }
                                 Text(record.finalText).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
                                 if record.rawText != record.finalText { DisclosureGroup("识别原文") { Text(record.rawText).textSelection(.enabled).foregroundStyle(.secondary) }.font(.caption) }
-                            }.padding(16).background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 12))
+                            }.padding(14)
                         }
-                    }
+                    }.background(SettingsSurface(layer: .card))
                 }
             }
             HStack {
@@ -1126,13 +1362,18 @@ private struct HistoryView: View {
                 Spacer()
                 if !lastText.isEmpty { Button("复制最近一次结果") { copy(lastText) } }
             }
-        }.padding(.horizontal, 28).padding(.bottom, 24)
+        }.padding(.horizontal, 24).padding(.bottom, 24)
             .task(id: offset) { await load() }
             .onReceive(NotificationCenter.default.publisher(for: .voiceTextHistoryChanged)) { _ in Task { await load() } }
-            .alert("清空全部语音历史？", isPresented: $confirmClear) {
-                Button("取消", role: .cancel) {}
-                Button("清空", role: .destructive) { Task { do { try await history.clear(); offset = 0; await load() } catch { self.error = error.localizedDescription } } }
-            } message: { Text("这会删除本机保存的识别原文和整理结果。") }
+            .sheet(isPresented: $confirmClear) {
+                VoiceNotice(kind: .confirm("清空全部语音历史？", "清空", {
+                    Task {
+                        do { try await history.clear(); offset = 0; await load() }
+                        catch { self.error = error.localizedDescription }
+                    }
+                }), text: "本机保存的识别原文和整理结果将被永久删除。") { confirmClear = false }
+                .presentationBackground(VoiceCapsuleStyle.sheetBackground)
+            }
     }
     private func load() async {
         do { let page = try await history.page(offset: offset, limit: 31); hasNext = page.count > 30; records = Array(page.prefix(30)); error = "" }
@@ -1153,7 +1394,7 @@ private struct ReadingShortcutRecorder: ShortcutButtonView {
             shortcut = value
             return true
         }
-        if !button.listening { button.title = shortcut.title + " · 点击设置" }
+        if !button.listening { button.title = shortcut.title }
     }
 }
 
@@ -1171,38 +1412,39 @@ private struct ReadingSettingsView: View {
     }
 
     var body: some View {
-        Form {
-            Section("选区朗读") {
-                Toggle("启用选区朗读", isOn: Binding(get: { settings.value.readSelection == true },
-                                                  set: { settings.value.readSelection = $0 }))
-            }
-            Section("语音合成") {
-                ProviderRow(current: current) { choice in
-                    inspectedProvider = choice
-                    showingProviderSheet = true
+        SettingsScroll {
+            ReadingSoundSettings(options: options, showingProviderSheet: showingProviderSheet) {
+                HStack(alignment: .top, spacing: 14) {
+                    ProviderRow(current: current, reading: true, subtitle: current.readingModelTitle) { choice in
+                        inspectedProvider = choice
+                        showingProviderSheet = true
+                    }
+                    SettingsGroup(title: "快捷键", actionTitle: "恢复默认", action: {
+                        var value = options.wrappedValue
+                        value.toggle = .toggle
+                        value.stop = .stop
+                        options.wrappedValue = value
+                    }) {
+                        HStack {
+                            ViewThatFits(in: .horizontal) {
+                                Text("开始 / 暂停 / 继续").fixedSize()
+                                Text("播放 / 暂停").fixedSize()
+                            }
+                            Spacer()
+                            ReadingShortcutRecorder(shortcut: options.toggle, other: options.wrappedValue.stop).shortcutSize()
+                        }
+                        Divider()
+                        HStack {
+                            Text("终止朗读")
+                            Spacer()
+                            ReadingShortcutRecorder(shortcut: options.stop, other: options.wrappedValue.toggle).shortcutSize()
+                        }
+                    }
                 }
-            }
-            Section("快捷键") {
-                LabeledContent("开始 / 暂停 / 继续朗读") {
-                    ReadingShortcutRecorder(shortcut: options.toggle, other: options.wrappedValue.stop).shortcutSize()
-                }
-                LabeledContent("终止朗读") {
-                    ReadingShortcutRecorder(shortcut: options.stop, other: options.wrappedValue.toggle).shortcutSize()
-                }
-                Button("恢复默认") {
-                    var value = options.wrappedValue
-                    value.toggle = .toggle
-                    value.stop = .stop
-                    options.wrappedValue = value
-                }
-            }
-            if current == .cloud(.qwen) || current == .cloud(.tencent) {
-                ReadingSoundSettings(options: options, showingProviderSheet: showingProviderSheet).id(current)
-            }
+            }.id(current)
         }
-        .formStyle(.grouped)
         .sheet(isPresented: $showingProviderSheet) {
-            ProviderSheet(providers: [.system, .cloud(.doubao), .cloud(.qwen), .cloud(.tencent)],
+            ProviderSheet(title: "选择语音合成服务", providers: [.system, .cloud(.doubao), .cloud(.qwen), .cloud(.tencent)],
                           current: current, inspectedProvider: $inspectedProvider,
                           busy: false, select: { choice in
                 var value = options.wrappedValue
@@ -1226,23 +1468,27 @@ private struct SystemReadingSettings: View {
     @State private var preview = AVSpeechSynthesizer()
 
     var body: some View {
-        Form {
-            Section {
+        VStack(alignment: .leading, spacing: 12) {
+            Group {
                 Picker("声音", selection: $voiceID) {
                     Text("自动 · 优先优质普通话").tag(String?.none)
                     ForEach(voices, id: \.identifier) { voice in
                         Text(SystemVoices.title(voice)).tag(Optional(voice.identifier))
                     }
                 }
-                Button("试听") {
+                .tint(.primary)
+                Button {
                     preview.stopSpeaking(at: .immediate)
                     let utterance = AVSpeechUtterance(string: "你好，这是选区朗读的声音。今天的天气很好，我们去散步吧。")
                     utterance.voice = SystemVoices.resolve(voiceID)
                     preview.speak(utterance)
+                } label: {
+                    Label("试听", systemImage: "speaker.wave.2")
                 }
+                .buttonStyle(SettingsAction())
+                .tint(.primary)
             }
         }
-        .formStyle(.grouped)
         .onAppear {
             if !voices.contains(where: { $0.identifier == voiceID }) { voiceID = nil }
         }
@@ -1264,28 +1510,29 @@ private struct CloudReadingSettings: View {
     }
 
     var body: some View {
-        Form {
-            Section {
+        VStack(alignment: .leading, spacing: 12) {
+            Group {
+                LabeledContent("模型名称", value: ProviderChoice.cloud(provider).readingModelTitle)
                 if provider == .tencent {
-                    LabeledContent("模型名称", value: "超自然大模型 2.0")
                     LabeledContent("音色 ID", value: String((options.tencentSound ?? TencentSound()).voice.id))
-                    TextField("AppID", text: Binding(get: { options.tencentAppID ?? "" }, set: { options.tencentAppID = $0 }))
-                    TextField("SecretId", text: Binding(get: { options.tencentSecretID ?? "" }, set: { options.tencentSecretID = $0 }))
-                    SecureField("SecretKey", text: $key)
+                    ProviderField(title: "AppID", text: Binding(get: { options.tencentAppID ?? "" }, set: { options.tencentAppID = $0 }))
+                    ProviderField(title: "SecretId", text: Binding(get: { options.tencentSecretID ?? "" }, set: { options.tencentSecretID = $0 }))
+                    ProviderField(title: "SecretKey", text: $key, secret: true)
                 } else {
-                    LabeledContent("模型名称", value: provider == .qwen ? "千问语音合成 3.1 Flash" : "豆包语音合成 3.0")
                     LabeledContent("模型 ID", value: provider == .qwen ? QwenReading.model : DoubaoReading.model)
                     if provider == .qwen {
                         LabeledContent("地域", value: "华北2（北京）")
-                        TextField("业务空间 ID", text: $options.workspaceID)
+                        ProviderField(title: "业务空间 ID", text: $options.workspaceID)
                     }
-                    SecureField("API Key", text: $key)
+                    ProviderField(title: "API Key", text: $key, secret: true)
                 }
+                Divider()
                 HStack {
                     Button("保存密钥") {
                         if secret.isEmpty { confirmRemoval = true }
                         else { save(secret) }
                     }
+                    Spacer()
                     Button(test == nil ? "测试连接" : "连接中…") { testConnection() }
                         .help("使用已保存的密钥合成并播放“你好”，可能产生费用")
                     if passed {
@@ -1297,7 +1544,6 @@ private struct CloudReadingSettings: View {
             }
             .disabled(test != nil)
         }
-        .formStyle(.grouped)
         .onAppear {
             do { key = try CredentialStore.shared.read(account) }
             catch { message = error.localizedDescription }
@@ -1307,9 +1553,10 @@ private struct CloudReadingSettings: View {
         .onChange(of: options.workspaceID) { passed = false }
         .onChange(of: options.tencentAppID) { passed = false }
         .onChange(of: options.tencentSecretID) { passed = false }
-        .confirmationDialog("确定删除已保存的密钥？", isPresented: $confirmRemoval, titleVisibility: .visible) {
-            Button("删除密钥", role: .destructive) { save("") }
-            Button("取消", role: .cancel) {}
+        .sheet(isPresented: $confirmRemoval) {
+            VoiceNotice(kind: .confirm("删除已保存的密钥？", "删除密钥", { save("") }),
+                        text: "删除后，需要重新填写密钥才能使用此服务。") { confirmRemoval = false }
+                .presentationBackground(VoiceCapsuleStyle.sheetBackground)
         }
     }
 

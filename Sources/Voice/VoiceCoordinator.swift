@@ -20,32 +20,32 @@ actor VoiceAudioSink {
         hotwords = SpeechHotwords(settings.speechHotwords ?? "", provider: settings.provider).words
     }
 
-    func start(testingConnection: Bool = false) async throws {
+    func start(testingConnection: Bool = false, preview callback: SpeechPreview? = nil) async throws {
+        let preview = settings.previewEnabled ? callback : nil
         switch settings.provider {
         case .doubao:
-            let appID = settings.doubaoLegacyAuth == true ? (settings.doubaoAppID ?? "") : nil
-            let session = DoubaoSession(configuration: configuration, key: key, appID: appID)
+            let session = DoubaoSession(configuration: configuration, key: key)
             doubao = session
-            try await session.start(polish: settings.doubaoPolish ?? false, hotwords: hotwords)
+            try await session.start(polish: settings.doubaoPolish ?? false, hotwords: hotwords, preview: preview)
         case .qwen:
             let session = try QwenSession(configuration: configuration, key: key)
             qwen = session
-            try await session.start(polish: settings.qwenPolish ?? false, hotwords: hotwords)
+            try await session.start(polish: settings.qwenPolish ?? false, hotwords: hotwords, preview: preview)
         case .tencent:
             let session = try TencentSession(configuration: configuration, appID: settings.tencentAppID ?? "",
                                              secretID: settings.tencentSecretID ?? "", secretKey: key, hotwords: hotwords)
-            tencent = session; try await session.start()
+            tencent = session; try await session.start(preview: preview)
         case .xunfei:
             let credentials = try JSONDecoder().decode(XunfeiCredentials.self, from: Data(key.utf8))
             let session = try XunfeiSession(configuration: configuration, appID: settings.xunfeiAppID ?? "",
                                             credentials: credentials, hotwords: hotwords)
             xunfei = session
-            try await session.start(testingConnection: testingConnection)
+            try await session.start(testingConnection: testingConnection, preview: preview)
         case .baidu, .soniox:
             let service: RealtimePCMSession.Service = settings.provider == .baidu ? .baidu : .soniox
             let session = try RealtimePCMSession(service: service, configuration: configuration, key: key)
             realtimePCM = session
-            try await session.start(hotwords: hotwords, testingConnection: testingConnection)
+            try await session.start(hotwords: hotwords, testingConnection: testingConnection, preview: preview)
         }
     }
     func append(_ pcm: Data) async throws -> Bool {
@@ -86,6 +86,10 @@ final class VoiceCoordinator: ObservableObject {
     @Published private(set) var lastText = ""
     private(set) var needsCopy = false
     private(set) var hasError = false
+    private(set) var microphoneDenied = false
+    private(set) var previewText = ""
+    private(set) var recordingLevel = 0.0
+    var previewChanged: (() -> Void)?
     var didChange: (() -> Void)?
     var insertText: ((String) async -> Bool)?
     private let settings: AppSettings
@@ -124,7 +128,7 @@ final class VoiceCoordinator: ObservableObject {
 
     func start(testRecording: Bool = false) {
         guard settings.value.voiceEnabled, !busy else { return }
-        needsCopy = false; hasError = false
+        needsCopy = false; hasError = false; microphoneDenied = false
         switch AVCaptureDevice.authorizationStatus(for: .audio) {
         case .authorized: break
         case .notDetermined:
@@ -136,6 +140,7 @@ final class VoiceCoordinator: ObservableObject {
             return
         default:
             hasError = true
+            microphoneDenied = true
             update(.idle, "请在系统设置 → 隐私与安全性 → 麦克风中允许 VoiceText。")
             return
         }
@@ -150,14 +155,25 @@ final class VoiceCoordinator: ObservableObject {
         let id = UUID(); generation = id; seconds = 0
         let capture = AudioCapture(); self.capture = capture
         update(.connecting, "正在连接\(configuration.provider.title)语音识别…")
-        task = Task {
+        task = Task { [self] in
             guard self.generation == id, !Task.isCancelled else { return }
             let sink = VoiceAudioSink(settings: configuration, configuration: service, key: key)
             self.sink = sink
             do {
-                try await sink.start(); try Task.checkCancellation()
+                try await sink.start { [weak self] text in
+                    guard let self, self.generation == id, self.phase == .recording,
+                          self.previewText != text else { return }
+                    self.previewText = text
+                    self.previewChanged?()
+                }
+                try Task.checkCancellation()
                 guard self.generation == id else { throw CancellationError() }
-                let audio = try capture.start()
+                let audio = try capture.start { [weak self] level in
+                    DispatchQueue.main.async { [weak self] in
+                        guard let self, self.generation == id, self.phase == .recording else { return }
+                        self.recordingLevel = level
+                    }
+                }
                 update(.recording, "正在录音")
                 clock = Task {
                     do {
@@ -275,6 +291,7 @@ final class VoiceCoordinator: ObservableObject {
     }
     private func update(_ phase: VoicePhase, _ text: String, showInSettings: Bool = true) {
         showsStatusInSettings = showInSettings
+        if phase != .recording { previewText = ""; recordingLevel = 0 }
         self.phase = phase; status = text; didChange?()
     }
 }

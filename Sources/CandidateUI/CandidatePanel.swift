@@ -11,11 +11,7 @@ struct CandidatePreview: NSViewRepresentable {
     }
     func makeNSView(context: Context) -> NSView { CandidateView() }
     func updateNSView(_ view: NSView, context: Context) {
-        switch style.theme {
-        case .system: view.appearance = nil
-        case .light: view.appearance = NSAppearance(named: .aqua)
-        case .dark: view.appearance = NSAppearance(named: .darkAqua)
-        }
+        view.appearance = style.theme.appAppearance
         if let canvas = view as? CandidateView {
             _ = canvas.configure(snapshot, style: style, maxWidth: style.tuning.width)
         }
@@ -73,11 +69,7 @@ final class CandidatePanel: NSPanel {
         origin.x = min(max(origin.x, visible.minX + 6), visible.maxX - size.width - 6)
         origin.y = min(max(origin.y, visible.minY + 6), visible.maxY - size.height - 6)
         level = NSWindow.Level(rawValue: clientLevel + 1)
-        switch style.theme {
-        case .system: appearance = nil
-        case .light: appearance = NSAppearance(named: .aqua)
-        case .dark: appearance = NSAppearance(named: .darkAqua)
-        }
+        appearance = style.theme.appAppearance
         let targetFrame = NSRect(origin: origin, size: size)
         let animate = isVisible && displayedExpanded != canvas.expanded && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         displayedExpanded = canvas.expanded

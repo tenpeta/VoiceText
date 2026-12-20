@@ -18,6 +18,10 @@ final class AppRuntime {
             if globalTarget != nil { voice.toggle() }
             return
         }
+        guard AXIsProcessTrusted() else {
+            showAccessibilityNotice()
+            return
+        }
         guard let target = GlobalVoiceTarget() else { NSSound.beep(); return }
         globalTarget = target
         voice.toggle()
@@ -27,6 +31,7 @@ final class AppRuntime {
     weak var activeController: InputController?
     var asciiMode = false
     var preferences: SettingsProcess?
+    private lazy var notice = NoticePanel()
     private lazy var voicePanel = VoicePanel(voice: voice)
     private var observers: [NSObjectProtocol] = []
     private var pointerMonitors: [Any] = []
@@ -38,6 +43,7 @@ final class AppRuntime {
             if let target = self?.globalTarget { return await target.insert(text) }
             return await self?.activeController?.insertVoice(text) ?? false
         }
+        voice.previewChanged = { [weak self] in self?.voicePanel.refreshStatus() }
         voice.didChange = { [weak self] in self?.updateVoicePanel() }
         let pointerEvents: NSEvent.EventTypeMask = [
             .leftMouseDown, .rightMouseDown, .otherMouseDown,
@@ -110,7 +116,7 @@ final class AppRuntime {
         catch { showError(error) }
     }
     private func updateVoicePanel() {
-        if voice.busy { reader.stop() } else { globalTarget = nil }
+        if voice.busy { notice.orderOut(nil); reader.stop() } else { globalTarget = nil }
         preferences?.updateVoice(voice)
         voicePanel.refreshStatus()
     }
@@ -125,7 +131,11 @@ final class AppRuntime {
         engine.shutdown()
     }
     func showError(_ error: Error) {
-        let alert = NSAlert(); alert.messageText = "VoiceText"; alert.informativeText = error.localizedDescription; alert.runModal()
+        notice.present(.error, text: error.localizedDescription, offset: voicePanel.isVisible ? voicePanel.frame.height + 12 : 0)
+    }
+
+    func showAccessibilityNotice() {
+        notice.present(.accessibility, text: "请在系统设置的「辅助功能」中允许 VoiceText，以使用全局听写和选区朗读。")
     }
 }
 

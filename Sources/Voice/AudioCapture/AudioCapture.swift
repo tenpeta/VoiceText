@@ -6,7 +6,7 @@ final class AudioCapture {
     private var processor: AudioProcessor?
     private var configurationObserver: NSObjectProtocol?
 
-    func start() throws -> AsyncThrowingStream<Data, Error> {
+    func start(onLevel: @escaping @Sendable (Double) -> Void) throws -> AsyncThrowingStream<Data, Error> {
         let engine = AVAudioEngine()
         let input = engine.inputNode
         let sourceFormat = input.outputFormat(forBus: 0)
@@ -16,9 +16,9 @@ final class AudioCapture {
             throw VoiceTextError.message("当前麦克风不可用或无法转换音频格式。")
         }
         let (stream, continuation) = AsyncThrowingStream<Data, Error>.makeStream(bufferingPolicy: .bufferingOldest(25))
-        let processor = AudioProcessor(converter: converter, format: target, continuation: continuation)
+        let processor = AudioProcessor(converter: converter, format: target, continuation: continuation, onLevel: onLevel)
         self.processor = processor; self.engine = engine
-        input.installTap(onBus: 0, bufferSize: 4096, format: sourceFormat) { buffer, _ in processor.push(buffer) }
+        input.installTap(onBus: 0, bufferSize: 1024, format: sourceFormat) { buffer, _ in processor.push(buffer) }
         do { engine.prepare(); try engine.start() }
         catch { input.removeTap(onBus: 0); self.engine = nil; self.processor = nil; continuation.finish(throwing: error); throw error }
         configurationObserver = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil) { _ in
@@ -42,10 +42,13 @@ final class AudioProcessor: @unchecked Sendable {
     private let converter: AVAudioConverter
     private let format: AVAudioFormat
     private let continuation: AsyncThrowingStream<Data, Error>.Continuation
+    private let onLevel: (@Sendable (Double) -> Void)?
     private var pending = Data()
     private var failed = false
 
-    init(converter: AVAudioConverter, format: AVAudioFormat, continuation: AsyncThrowingStream<Data, Error>.Continuation) {
+    init(converter: AVAudioConverter, format: AVAudioFormat, continuation: AsyncThrowingStream<Data, Error>.Continuation,
+         onLevel: (@Sendable (Double) -> Void)? = nil) {
+        self.onLevel = onLevel
         self.converter = converter; self.format = format; self.continuation = continuation
     }
     func push(_ source: AVAudioPCMBuffer) {
@@ -87,6 +90,11 @@ final class AudioProcessor: @unchecked Sendable {
             supplied = true; inputStatus.pointee = .haveData; return source
         }
         guard status != .error, error == nil, let bytes = output.int16ChannelData?[0] else { throw error ?? failure }
+        if let onLevel, output.frameLength > 0 {
+            let samples = UnsafeBufferPointer(start: bytes, count: Int(output.frameLength))
+            let power = samples.reduce(0.0) { $0 + Double($1) * Double($1) }
+            onLevel(VoiceMeter.level(meanSquare: power / Double(samples.count) / (32768 * 32768)))
+        }
         try appendPCM(Data(bytes: bytes, count: Int(output.frameLength) * 2))
     }
     private func appendPCM(_ bytes: Data) throws {
@@ -132,4 +140,22 @@ final class AudioProcessor: @unchecked Sendable {
     func fail(_ error: Error) { stopAccepting(); continuation.finish(throwing: error) }
     private func stopAccepting() { lock.lock(); accepting = false; lock.unlock() }
     private var failure: VoiceTextError { .message("录音格式转换失败。") }
+}
+
+struct VoiceMeter {
+    private var smoothed = 0.0
+    private(set) var amplitude = 0.0
+
+    static func level(meanSquare: Double) -> Double {
+        // Map -55 ... -10 dBFS to 0 ... 100% without changing the ASR audio.
+        min(1, max(0, (10 * log10(max(meanSquare, 1e-10)) + 55) / 45))
+    }
+
+    mutating func advance(level: Double, seconds: Double) {
+        smoothed += (level - smoothed) * (1 - exp(-seconds / 0.020))
+        let target = smoothed < 0.005 ? 0 : smoothed
+        let interval = target > amplitude ? 0.085 : 0.140
+        amplitude += (target - amplitude) * (1 - exp(-seconds / interval))
+        if target == 0 && amplitude < 0.004 { amplitude = 0 }
+    }
 }

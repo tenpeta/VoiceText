@@ -60,7 +60,10 @@ actor TencentSession {
         return url
     }
 
-    func start() async throws {
+    private var preview: SpeechPreview?
+
+    func start(preview: SpeechPreview? = nil) async throws {
+        self.preview = preview
         socket.resume()
         let timeout = watchdog(.seconds(10), message: "腾讯云连接超时，请检查网络和语音识别配置。")
         defer { timeout.cancel() }
@@ -104,8 +107,11 @@ actor TencentSession {
         do {
             while true {
                 let response = try await receive()
-                if let result = response.result, result.sliceType == 2 {
-                    segments[result.index] = result.text
+                if let result = response.result {
+                    if result.sliceType == 2 { segments[result.index] = result.text }
+                    var visible = segments
+                    visible[result.index] = result.text
+                    await preview?(visible.sorted { $0.key < $1.key }.map(\.value).joined())
                 }
                 if response.final == 1 {
                     guard finishing else { throw VoiceTextError.message("腾讯云连接在录音结束前已关闭，请重新录音。") }

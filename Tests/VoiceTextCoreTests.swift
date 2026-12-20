@@ -4,6 +4,21 @@ import AppKit
 @testable import VoiceTextCore
 
 final class VoiceTextCoreTests: XCTestCase {
+    func testVoiceMeterRangeAndResponse() {
+        XCTAssertEqual(VoiceMeter.level(meanSquare: 0), 0)
+        XCTAssertEqual(VoiceMeter.level(meanSquare: 0.001), 25.0 / 45, accuracy: 0.001)
+        XCTAssertEqual(VoiceMeter.level(meanSquare: 0.1), 1)
+        var meter = VoiceMeter()
+        for _ in 0..<3 { meter.advance(level: 1, seconds: 0.01) }
+        XCTAssertEqual(meter.amplitude, 0.18, accuracy: 0.02)
+        for _ in 0..<60 { meter.advance(level: 1, seconds: 0.01) }
+        XCTAssertGreaterThan(meter.amplitude, 0.99)
+        for _ in 0..<14 { meter.advance(level: 0, seconds: 0.01) }
+        XCTAssertEqual(meter.amplitude, 0.42, accuracy: 0.04)
+        for _ in 0..<100 { meter.advance(level: 0, seconds: 0.01) }
+        XCTAssertEqual(meter.amplitude, 0)
+    }
+
     @MainActor
     func testVoicePasteRespectsFocusAndNewCopies() async {
         let board = NSPasteboard.withUniqueName()
@@ -341,18 +356,12 @@ final class VoiceTextCoreTests: XCTestCase {
         XCTAssertEqual(TextOffsets.utf16Offset(999, in: text), text.utf16.count)
     }
 
-    func testDoubao2ConsoleAuthentication() throws {
+    func testDoubao2APIKeyAuthentication() throws {
         let config = ServiceConfiguration.preset(.doubao)
-        let modern = try DoubaoSession.makeRequest(configuration: config, key: "api-key", appID: nil)
-        XCTAssertEqual(modern.value(forHTTPHeaderField: "X-Api-Resource-Id"), "volc.seedasr.sauc.duration")
-        XCTAssertEqual(modern.value(forHTTPHeaderField: "X-Api-Key"), "api-key")
-        XCTAssertNil(modern.value(forHTTPHeaderField: "X-Api-Access-Key"))
-        let legacy = try DoubaoSession.makeRequest(configuration: config, key: "token", appID: "123")
-        XCTAssertEqual(legacy.value(forHTTPHeaderField: "X-Api-App-Key"), "123")
-        XCTAssertEqual(legacy.value(forHTTPHeaderField: "X-Api-Access-Key"), "token")
-        XCTAssertNil(legacy.value(forHTTPHeaderField: "X-Api-Key"))
-        XCTAssertThrowsError(try DoubaoSession.makeRequest(configuration: .preset(.doubao), key: "token", appID: ""))
-        XCTAssertThrowsError(try DoubaoSession.makeRequest(configuration: .init(endpoint: ASRProvider.doubao.defaultEndpoint, model: "invalid"), key: "key", appID: nil))
+        let request = try DoubaoSession.makeRequest(configuration: config, key: "api-key")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "X-Api-Resource-Id"), "volc.seedasr.sauc.duration")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "X-Api-Key"), "api-key")
+        XCTAssertThrowsError(try DoubaoSession.makeRequest(configuration: .init(endpoint: ASRProvider.doubao.defaultEndpoint, model: "invalid"), key: "key"))
     }
 
     func testDoubaoPacketsUseGzipAndExplicitFinalFlag() throws {
@@ -391,7 +400,7 @@ final class VoiceTextCoreTests: XCTestCase {
         let url = try TencentSession.signedURL(configuration: .preset(.tencent), appID: "123456",
                                                secretID: "TestID", secretKey: "test-key",
                                                timestamp: 1700000000, nonce: 42, voiceID: "voice-test")
-        XCTAssertEqual(url.absoluteString, "wss://asr.cloud.tencent.com/asr/v2/123456?engine_model_type=Hy-ASR-3.0-preview&expired=1700000600&nonce=42&secretid=TestID&timestamp=1700000000&voice_format=1&voice_id=voice-test&signature=Uz3FCWPfYfs7RrOhNoGz4TonS34%3D")
+        XCTAssertEqual(url.absoluteString, "wss://asr.cloud.tencent.com/asr/v2/123456?engine_model_type=Hy-ASR&expired=1700000600&nonce=42&secretid=TestID&timestamp=1700000000&voice_format=1&voice_id=voice-test&signature=9Um%2BwpIxHMBKSBSfMy08B%2BBAG%2Fg%3D")
     }
 
     func testXunfeiSignsRequestAndUsesDefaultRecognitionParameters() throws {
@@ -433,11 +442,28 @@ final class VoiceTextCoreTests: XCTestCase {
         }
     }
 
+    func testPreviewRequestFlags() throws {
+        let frame = try XunfeiSession.audioFrame(Data(), status: 0, sequence: 1, appID: "app",
+                                                 model: ASRProvider.xunfei.defaultModel, context: nil, preview: true)
+        let request = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(frame.utf8)) as? [String: Any])
+        let parameters = try XCTUnwrap(request["parameter"] as? [String: [String: Any]])
+        XCTAssertEqual(parameters["iat"]?["dwa"] as? String, "wpgs")
+        let command = try ASRRequests.qwenStart(taskID: "test", model: ASRProvider.qwen.defaultModel,
+                                                polish: false, hotwords: [], preview: false)
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(command.utf8)) as? [String: Any])
+        let payload = try XCTUnwrap(json["payload"] as? [String: Any])
+        XCTAssertEqual((payload["parameters"] as? [String: Any])?["intermediate_result_enabled"] as? Bool, false)
+    }
+
     func testXunfeiDecodesFinalTranscriptAndReportsServiceErrors() throws {
         func response(_ text: String) -> Data {
             let encoded = Data(text.utf8).base64EncodedString()
             return Data(#"{"header":{"code":0,"status":2},"payload":{"result":{"seq":8,"text":"\#(encoded)"}}}"#.utf8)
         }
+        let revision = try XunfeiSession.decodeResponse(response(#"{"sn":4,"pgs":"rpl","rg":[2,3],"ws":[{"cw":[{"w":"世界"}]}]}"#))
+        var segments = [1: "你好", 2: "世", 3: "界面"]
+        try XCTUnwrap(revision.segment).apply(to: &segments)
+        XCTAssertEqual(segments, [1: "你好", 4: "世界"])
         let result = try XunfeiSession.decodeResponse(response(#"{"sn":3,"ws":[{"cw":[{"w":"你好"}]},{"cw":[{"w":"，"}]},{"cw":[{"w":"Codex"}]}]}"#))
         XCTAssertTrue(result.finished)
         XCTAssertEqual(result.segment?.sequence, 3)
@@ -461,6 +487,7 @@ final class VoiceTextCoreTests: XCTestCase {
             let parameters = try XCTUnwrap(payload["parameters"] as? [String: Any])
             XCTAssertEqual(parameters["format"] as? String, "pcm")
             XCTAssertEqual(parameters["sample_rate"] as? Int, 16000)
+            XCTAssertEqual(parameters["intermediate_result_enabled"] as? Bool, true)
             XCTAssertEqual(parameters["disfluency_removal_enabled"] as? Bool, polish)
         }
         XCTAssertEqual(try ASRRequests.chatTranscript(Data(#"{"choices":[{"message":{"content":"完成。"}}]}"#.utf8)), "完成。")
@@ -503,7 +530,7 @@ final class VoiceTextCoreTests: XCTestCase {
         let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems
         XCTAssertEqual(items?.first { $0.name == "hotword_list" }?.value, "Codex|5,语音识别|5,C++|5")
         XCTAssertTrue(url.absoluteString.contains("C%2B%2B"))
-        XCTAssertEqual(items?.first { $0.name == "signature" }?.value, "dzuyy1bq90F/ss3tYlGUtkMQvSY=")
+        XCTAssertEqual(items?.first { $0.name == "signature" }?.value, "nQs+jaWjLeoPwitIv+Dm+Hk+QHE=")
     }
 
     func testBaiduRealtimeFramesDistinguishSentenceResultsFromStreamCompletion() throws {
@@ -525,6 +552,7 @@ final class VoiceTextCoreTests: XCTestCase {
 
         let interim = try service.decode(#"{"type":"MID_TEXT","err_no":0,"result":"语音"}"#)
         XCTAssertTrue(interim.text.isEmpty)
+        XCTAssertEqual(interim.interim, "语音")
         let sentence = try service.decode(#"{"type":"FIN_TEXT","err_no":0,"result":"语音识别。"}"#)
         XCTAssertEqual(sentence.text, "语音识别。")
         XCTAssertFalse(sentence.finished)
@@ -554,6 +582,7 @@ final class VoiceTextCoreTests: XCTestCase {
                 {"text":"<end>","is_final":true},{"text":"<fin>","is_final":true},{"text":"未确认","is_final":false}]}
             """)
         XCTAssertEqual(result.text, "你好 Codex")
+        XCTAssertEqual(result.interim, "未确认")
         XCTAssertTrue(result.finished)
         XCTAssertThrowsError(try service.decode(#"{"error_code":401,"error_message":"Invalid API key"}"#))
     }
