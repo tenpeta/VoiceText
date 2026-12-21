@@ -117,6 +117,8 @@ actor XunfeiSession {
         if status == 0 {
             var parameters: [String: Any] = ["domain": model, "language": "zh_cn", "accent": "mandarin",
                                               "result": ["encoding": "utf8", "compress": "raw", "format": "json"]]
+            parameters["bos"] = 60_000
+            parameters["eos"] = 60_000
             parameters["context"] = context
             if preview { parameters["dwa"] = "wpgs" }
             frame["parameter"] = ["iat": parameters]

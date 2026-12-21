@@ -433,7 +433,9 @@ final class VoiceTextCoreTests: XCTestCase {
             XCTAssertEqual(payload["audio"]?["audio"] as? String, audio.base64EncodedString())
             if status == 0 {
                 let iat = try XCTUnwrap((json["parameter"] as? [String: [String: Any]])?["iat"])
-                XCTAssertEqual(Set(iat.keys), ["domain", "language", "accent", "result", "context"])
+                XCTAssertEqual(Set(iat.keys), ["domain", "language", "accent", "result", "bos", "eos", "context"])
+                XCTAssertEqual(iat["bos"] as? Int, 60_000)
+                XCTAssertEqual(iat["eos"] as? Int, 60_000)
                 XCTAssertEqual(iat["domain"] as? String, "spark_asr_v2")
                 XCTAssertEqual(iat["context"] as? String, context)
             } else {
