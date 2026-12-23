@@ -10,10 +10,9 @@ enum HTTPService {
         request.httpMethod = "POST"
         request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try ASRRequests.cleanupBody(text, model: configuration.model)
-        let (data, response) = try await session.data(for: request)
-        try ASRRequests.check(response)
-        return try ASRRequests.chatTranscript(data)
+        return try await ASRRequests.cleanup(text, model: configuration.model) { body in
+            request.httpBody = body
+            return try await session.data(for: request)
+        }
     }
 }
-

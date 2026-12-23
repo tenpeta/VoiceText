@@ -4,14 +4,30 @@ import AppKit
 @testable import VoiceTextCore
 
 final class VoiceTextCoreTests: XCTestCase {
-    func testCleanupDisablesThinkingOnlyForSeedEvolving() throws {
-        func body(_ model: String) throws -> [String: Any] {
+    func testCleanupDisablesThinkingForAllModels() throws {
+        for model in ["doubao-seed-evolving", "other-model"] {
             let data = try ASRRequests.cleanupBody("嗯，我同意。", model: model)
-            return try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+            let body = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+            XCTAssertEqual(body["model"] as? String, model)
+            XCTAssertEqual(body["thinking"] as? [String: String], ["type": "disabled"])
         }
-        let seed = try body("doubao-seed-evolving")
-        XCTAssertEqual(seed["thinking"] as? [String: String], ["type": "disabled"])
-        XCTAssertNil(try body("other-model")["thinking"])
+    }
+
+    func testCleanupRetriesWithoutRejectedThinkingParameter() async throws {
+        let url = URL(string: "https://example.com")!
+        var bodies = [[String: Any]]()
+        let text = try await ASRRequests.cleanup("嗯，我同意。", model: "other-model") { data in
+            bodies.append(try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any]))
+            let first = bodies.count == 1
+            let reply = first ? #"{"error":{"message":"Unknown parameter: thinking"}}"#
+                              : #"{"choices":[{"message":{"content":"我同意。"}}]}"#
+            return (Data(reply.utf8), HTTPURLResponse(url: url, statusCode: first ? 400 : 200,
+                                                      httpVersion: nil, headerFields: nil)!)
+        }
+        XCTAssertEqual(text, "我同意。")
+        XCTAssertEqual(bodies.count, 2)
+        XCTAssertNotNil(bodies.first?["thinking"])
+        XCTAssertNil(bodies.last?["thinking"])
     }
 
     func testVoiceMeterRangeAndResponse() {
