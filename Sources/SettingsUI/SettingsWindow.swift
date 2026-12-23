@@ -877,8 +877,8 @@ private struct VoiceSettings: View {
                                                    set: { settings.value.speechHotwords = $0 }),
                                      provider: settings.value.provider)
             SettingsGroup(title: "文本整理") {
-                LabeledContent("识别后整理标点和口误") {
-                    Toggle("识别后整理标点和口误", isOn: $settings.value.cleanupEnabled).toggleStyle(CompactSwitch(showsLabel: false))
+                LabeledContent("识别后去除多余语气词和无意重复") {
+                    Toggle("识别后去除多余语气词和无意重复", isOn: $settings.value.cleanupEnabled).toggleStyle(CompactSwitch(showsLabel: false))
                 }
                 if settings.value.cleanupEnabled {
                     TextField("文本整理接口完整地址", text: $settings.value.cleanup.endpoint)

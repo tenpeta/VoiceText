@@ -4,6 +4,16 @@ import AppKit
 @testable import VoiceTextCore
 
 final class VoiceTextCoreTests: XCTestCase {
+    func testCleanupDisablesThinkingOnlyForSeedEvolving() throws {
+        func body(_ model: String) throws -> [String: Any] {
+            let data = try ASRRequests.cleanupBody("嗯，我同意。", model: model)
+            return try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        }
+        let seed = try body("doubao-seed-evolving")
+        XCTAssertEqual(seed["thinking"] as? [String: String], ["type": "disabled"])
+        XCTAssertNil(try body("other-model")["thinking"])
+    }
+
     func testVoiceMeterRangeAndResponse() {
         XCTAssertEqual(VoiceMeter.level(meanSquare: 0), 0)
         XCTAssertEqual(VoiceMeter.level(meanSquare: 0.001), 25.0 / 45, accuracy: 0.001)
