@@ -142,11 +142,10 @@ struct SettingsValue: Codable {
     var xunfeiAppID: String? = nil
     var cleanupEnabled = false
     var cleanup = ServiceConfiguration(endpoint: "https://api.openai.com/v1/chat/completions", model: "")
-    // Preserve the stored switch when upgrading from optional global dictation.
-    private var globalVoice: Bool?
+    private var voiceInputEnabled: Bool?
     var voiceEnabled: Bool {
-        get { globalVoice ?? true }
-        set { globalVoice = newValue }
+        get { voiceInputEnabled ?? true }
+        set { voiceInputEnabled = newValue }
     }
     static let defaultVoiceKey: UInt16 = 61 // Right Option
     var voiceKeyCode = SettingsValue.defaultVoiceKey
@@ -205,8 +204,14 @@ final class AppSettings: ObservableObject {
            let data = UserDefaults.standard.persistentDomain(forName: "im.voicetext.inputmethod")?["settings.v1"] as? Data {
             UserDefaults.standard.set(data, forKey: "settings.v1")
         }
-        var loaded = UserDefaults.standard.data(forKey: "settings.v1")
+        let stored = UserDefaults.standard.data(forKey: "settings.v1")
+        var loaded = stored
             .flatMap { try? JSONDecoder().decode(SettingsValue.self, from: $0) } ?? SettingsValue()
+        // Older versions stored the main dictation switch under this key.
+        struct LegacyVoiceSettings: Decodable { let globalVoice: Bool }
+        if let stored, let legacy = try? JSONDecoder().decode(LegacyVoiceSettings.self, from: stored) {
+            loaded.voiceEnabled = legacy.globalVoice
+        }
         if loaded.reading == nil {
             var reading = ReadingSettings()
             if loaded.readSelection == true {
@@ -230,7 +235,7 @@ final class AppSettings: ObservableObject {
         if loaded.voiceModifiers != 0 {
             loaded.resetVoiceShortcut()
         }
-        // Never register a legacy typing key as a system-wide shortcut.
+        // Do not intercept ordinary typing keys from legacy shortcuts.
         if SingleKeyShortcutTracker.modifierMask(for: loaded.voiceKeyCode) == nil,
            SingleKeyShortcutTracker.functionName(for: loaded.voiceKeyCode) == nil {
             loaded.resetVoiceShortcut()

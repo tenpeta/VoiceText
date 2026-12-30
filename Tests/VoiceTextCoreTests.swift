@@ -46,25 +46,6 @@ final class VoiceTextCoreTests: XCTestCase {
     }
 
     @MainActor
-    func testVoicePasteRespectsFocusAndNewCopies() async {
-        let board = NSPasteboard.withUniqueName()
-        defer { board.releaseGlobally() }
-        board.setString("原文", forType: .string)
-        let skipped = await SelectionCopy.paste("识别", into: board, stillFocused: { false }) { XCTFail() }
-        XCTAssertFalse(skipped)
-        let sent = await SelectionCopy.paste("识别", into: board, stillFocused: { true }) {
-            XCTAssertEqual(board.string(forType: .string), "识别")
-        }
-        XCTAssertTrue(sent)
-        XCTAssertEqual(board.string(forType: .string), "原文")
-        _ = await SelectionCopy.paste("识别", into: board, stillFocused: { true }) {
-            board.clearContents()
-            board.setString("新复制", forType: .string)
-        }
-        XCTAssertEqual(board.string(forType: .string), "新复制")
-    }
-
-    @MainActor
     func testClipboardFallbackLimits() async throws {
         let board = NSPasteboard.withUniqueName()
         defer { board.releaseGlobally() }
@@ -78,8 +59,6 @@ final class VoiceTextCoreTests: XCTestCase {
             let before = board.changeCount
             let result = try await SelectionCopy.read(from: board, selection: CFRange(location: 0, length: 4), stillFocused: { true }) { XCTFail() }
             XCTAssertNil(result)
-            let pasted = await SelectionCopy.paste("语音", into: board, stillFocused: { true }) { XCTFail() }
-            XCTAssertFalse(pasted)
             XCTAssertEqual(board.changeCount, before)
         }
         board.clearContents()

@@ -4,7 +4,7 @@ import Carbon
 
 @MainActor
 final class SelectionReader {
-    private enum Action: UInt32 { case toggle = 1, stop, voice }
+    private enum Action: UInt32 { case toggle = 1, stop }
     private var keys: [Action: EventHotKeyRef] = [:]
     private var registered: [Action: ReadingShortcut] = [:]
     private var handler: EventHandlerRef?
@@ -40,11 +40,6 @@ final class SelectionReader {
             shortcuts[.toggle] = options.toggle
             if playback != nil { shortcuts[.stop] = options.stop }
         }
-        if settings.voiceEnabled {
-            let code = settings.voiceKeyCode
-            let title = SingleKeyShortcutTracker.name(for: code) ?? settings.voiceKeyName ?? "语音输入"
-            shortcuts[.voice] = ReadingShortcut(code: code, modifiers: 0, title: title)
-        }
         guard shortcuts != registered else { return }
         if shortcuts.isEmpty { unregister(); return }
         for (action, old) in registered where shortcuts[action] != old {
@@ -57,7 +52,6 @@ final class SelectionReader {
                 guard register(shortcut, for: action) else {
                     Task { @MainActor in
                         let app = AppRuntime.shared
-                        if action == .voice { app.settings.value.voiceEnabled = false }
                         if action == .toggle { app.settings.value.readSelection = false }
                         app.showError(VoiceTextError.message("无法注册 \(shortcut.title)，请更换快捷键。"))
                     }
@@ -70,7 +64,7 @@ final class SelectionReader {
     }
 
     private func updateMonitors() {
-        let needsMonitor = registered[.voice] != nil || registered.values.contains {
+        let needsMonitor = registered.values.contains {
             $0.modifiers == 0 && SingleKeyShortcutTracker.modifierMask(for: $0.code) != nil
         }
         if needsMonitor && monitors.isEmpty { monitorModifiers() }
@@ -114,9 +108,6 @@ final class SelectionReader {
         switch action {
         case .toggle: toggle()
         case .stop: stop()
-        case .voice:
-            if !InputInstaller.isSelected { AppRuntime.shared.toggleGlobalVoice() }
-            else if keys[.voice] != nil { AppRuntime.shared.voice.toggle() }
         }
     }
 
@@ -132,16 +123,9 @@ final class SelectionReader {
     }
 
     private func handleModifier(_ event: NSEvent) {
-        if event.type != .flagsChanged && event.type != .scrollWheel {
-            AppRuntime.shared.globalTarget?.interruptWindowFallback()
-        }
         let keyDownCount = event.type == .flagsChanged
             ? CGEventSource.counterForEventType(.combinedSessionState, eventType: .keyDown) : 0
         let code = tracker.releasedKey(for: event, keyDownCount: keyDownCount)
-        if registered[.voice] != nil, event.type == .keyDown, event.keyCode == 53,
-           AppRuntime.shared.globalTarget != nil {
-            AppRuntime.shared.voice.cancel()
-        }
         guard let code, let action = registered.first(where: {
             $0.value.modifiers == 0 && $0.value.code == code
         })?.key else { return }

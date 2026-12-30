@@ -36,25 +36,6 @@ enum SelectionCopy {
         return String(data: data, encoding: .utf8)
     }
 
-    static func paste(_ text: String, into board: NSPasteboard, stillFocused: () -> Bool,
-                      send: () -> Void) async -> Bool {
-        let before = board.changeCount
-        guard !text.isEmpty, let previous = snapshot(board), stillFocused(),
-              !Task.isCancelled, board.changeCount == before else { return false }
-        board.clearContents()
-        let written = board.setString(text, forType: .string)
-        let changed = board.changeCount
-        if written {
-            send()
-            try? await Task.sleep(for: .milliseconds(350))
-        }
-        if board.changeCount == changed {
-            board.clearContents()
-            if !previous.isEmpty { board.writeObjects(previous) }
-        }
-        return written
-    }
-
     static func read(from board: NSPasteboard, selection: CFRange?, stillFocused: () -> Bool,
                      copy: () -> Void) async throws -> String? {
         // Some editors copy the current line even with just a caret.

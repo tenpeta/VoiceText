@@ -293,7 +293,7 @@ private struct InputSettings: View {
                     }
                 }
             }
-            Text("全局听写和选区朗读需要辅助功能权限。").font(.system(size: 12)).foregroundStyle(.secondary).padding(.leading, 6)
+            Text("选区朗读需要辅助功能权限。").font(.system(size: 12)).foregroundStyle(.secondary).padding(.leading, 6)
         }
             .onAppear { engine.refreshPermissions() }
             .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in

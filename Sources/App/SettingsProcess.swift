@@ -86,11 +86,7 @@ final class SettingsProcess {
             guard let self, let runtime, runtime.preferences === self else { return }
             switch message {
             case .settings(let value):
-                let enablingGlobalVoice = value.voiceEnabled && !runtime.settings.value.voiceEnabled
                 runtime.settings.applyRemote(value)
-                if enablingGlobalVoice && !AXIsProcessTrusted() {
-                    AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary)
-                }
             case .recordingShortcut(let recording): runtime.reader.recordShortcut(recording)
             case .requestMicrophone:
                 runtime.voice.requestMicrophone()

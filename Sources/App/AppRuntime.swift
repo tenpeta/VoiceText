@@ -11,23 +11,6 @@ final class AppRuntime {
     let candidates = CandidatePanel()
     let history = HistoryStore(url: AppPaths.support.appendingPathComponent("history.sqlite"))
     lazy var voice = VoiceCoordinator(settings: settings, history: history)
-    private(set) var globalTarget: GlobalVoiceTarget?
-
-    func toggleGlobalVoice() {
-        if voice.busy {
-            if globalTarget != nil { voice.toggle() }
-            return
-        }
-        guard AXIsProcessTrusted() else {
-            showAccessibilityNotice()
-            return
-        }
-        guard let target = GlobalVoiceTarget() else { NSSound.beep(); return }
-        globalTarget = target
-        voice.toggle()
-        if !voice.busy { globalTarget = nil }
-    }
-
     weak var activeController: InputController?
     var asciiMode = false
     var preferences: SettingsProcess?
@@ -40,8 +23,7 @@ final class AppRuntime {
         do { try AppPaths.prepare() }
         catch { showError(error) }
         voice.insertText = { [weak self] text in
-            if let target = self?.globalTarget { return await target.insert(text) }
-            return await self?.activeController?.insertVoice(text) ?? false
+            await self?.activeController?.insertVoice(text) ?? false
         }
         voice.previewChanged = { [weak self] in self?.voicePanel.refreshStatus() }
         voice.didChange = { [weak self] in self?.updateVoicePanel() }
@@ -70,13 +52,12 @@ final class AppRuntime {
                     self.activeController?.deactivateServer(nil)
                     self.candidates.hide()
                 }
-                if self.globalTarget == nil { self.voice.inputSourceDidChange(selected: selected) }
+                self.voice.inputSourceDidChange(selected: selected)
             }
         })
         observers.append(NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
-                self.globalTarget?.interruptWindowFallback()
                 if self.activeController?.isCurrentInputTarget() == false { self.activeController?.deactivateServer(nil) }
             }
         })
@@ -116,7 +97,7 @@ final class AppRuntime {
         catch { showError(error) }
     }
     private func updateVoicePanel() {
-        if voice.busy { notice.orderOut(nil); reader.stop() } else { globalTarget = nil }
+        if voice.busy { notice.orderOut(nil); reader.stop() }
         preferences?.updateVoice(voice)
         voicePanel.refreshStatus()
     }
@@ -135,7 +116,7 @@ final class AppRuntime {
     }
 
     func showAccessibilityNotice() {
-        notice.present(.accessibility, text: "请在系统设置的「辅助功能」中允许 VoiceText，以使用全局听写和选区朗读。")
+        notice.present(.accessibility, text: "请在系统设置的「辅助功能」中允许 VoiceText，以使用选区朗读。")
     }
 }
 
