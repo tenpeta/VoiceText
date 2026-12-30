@@ -9,6 +9,7 @@ final class InputController: IMKInputController {
         "com.apple.Terminal", "com.googlecode.iterm2", "com.mitchellh.ghostty"
     ]
     private var shortcutTracker = SingleKeyShortcutTracker()
+    private var languagePanel: LanguagePanel?
     private var session: RimeSession?
     private weak var textClient: IMKTextInput?
     private var spotlightForegroundPID: pid_t?
@@ -32,6 +33,7 @@ final class InputController: IMKInputController {
     }
     override func deactivateServer(_ sender: Any!) {
         shortcutTracker.reset()
+        languagePanel?.hide()
         finishComposition()
         active = false; currentSnapshot = nil; candidateStart = 0
         AppRuntime.shared.candidates.hide(for: self)
@@ -60,6 +62,7 @@ final class InputController: IMKInputController {
             }
             return false
         }
+        languagePanel?.hide()
         shortcutTracker.reset()
         if runtime.settings.value.voiceEnabled && runtime.settings.matchesVoice(event) {
             if !event.isARepeat {
@@ -301,6 +304,11 @@ final class InputController: IMKInputController {
         }
         cancelComposition()
         AppRuntime.shared.asciiMode.toggle(); applyOptions()
+        guard let textClient else { return }
+        var caret = NSRect.zero
+        _ = textClient.attributes(forCharacterIndex: 0, lineHeightRectangle: &caret)
+        if languagePanel == nil { languagePanel = LanguagePanel() }
+        languagePanel?.show(ascii: AppRuntime.shared.asciiMode, caret: caret, clientLevel: Int(textClient.windowLevel()))
     }
     private static func rimeKey(_ event: NSEvent) -> Int32? {
         let special: [UInt16: Int32] = [36: 0xff0d, 76: 0xff0d, 48: 0xff09, 51: 0xff08, 117: 0xffff, 53: 0xff1b,

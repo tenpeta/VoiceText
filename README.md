@@ -74,7 +74,7 @@ open build/DerivedData/Build/Products/Release/VoiceText.app
 
 | 操作 | 快捷键 |
 | --- | --- |
-| 切换中英文 | 轻按 Shift |
+| 切换中英文 | 轻按 Shift，光标旁短暂显示「中」或「A」 |
 | 开始或结束听写 | 轻按右 Option |
 | 取消听写 | Esc |
 | 开始、暂停或继续朗读 | ⌥R |
