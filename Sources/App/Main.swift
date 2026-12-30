@@ -4,6 +4,10 @@ import InputMethodKit
 @main
 enum VoiceTextApp {
     @MainActor static func main() {
+        if CommandLine.arguments == [CommandLine.arguments[0], "--speech-socket"] {
+            SpeechSocket.runWorker()
+            return
+        }
         let settingsOnly = Bundle.main.bundleIdentifier == InputInstaller.settingsIdentifier
         if settingsOnly && !CommandLine.arguments.contains("--settings-ui") { return }
         if !settingsOnly && CommandLine.arguments.contains("--register") {

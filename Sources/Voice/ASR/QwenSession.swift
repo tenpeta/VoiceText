@@ -1,8 +1,7 @@
 import Foundation
 
 actor QwenSession {
-    private let session: URLSession
-    private let socket: URLSessionWebSocketTask
+    private let socket: SpeechSocket
     private let model: String
     private let taskID = UUID().uuidString
     private var receiver: Task<String, Error>?
@@ -11,9 +10,7 @@ actor QwenSession {
     init(configuration: ServiceConfiguration, key: String) throws {
         var request = URLRequest(url: try configuration.url(streaming: true))
         request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
-        let session = NetworkSession.make(resourceTimeout: 240)
-        self.session = session
-        socket = session.webSocketTask(with: request)
+        socket = SpeechSocket(request)
         model = configuration.model
     }
 
@@ -21,7 +18,7 @@ actor QwenSession {
 
     func start(polish: Bool, hotwords: [String], preview: SpeechPreview? = nil) async throws {
         self.preview = preview
-        socket.resume()
+        try socket.resume()
         let timeout = watchdog(.seconds(10), message: "百炼连接超时，请检查网络和语音识别配置。")
         defer { timeout.cancel() }
         do {
@@ -54,8 +51,7 @@ actor QwenSession {
     }
 
     func cancel() {
-        socket.cancel(with: .normalClosure, reason: nil)
-        session.invalidateAndCancel()
+        socket.cancel()
         receiver?.cancel()
         receiver = nil
     }

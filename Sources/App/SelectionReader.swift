@@ -347,9 +347,9 @@ final class ReadingPlayback: ObservableObject {
                 let segment = SegmentProgress(start: Double(submitted) / total, length: Double(part.count) / total)
                 switch service {
                 case .tencent(let reading):
-                    let socket = session.webSocketTask(with: try reading.signedURL(text: part))
-                    defer { socket.cancel(with: .normalClosure, reason: nil) }
-                    socket.resume()
+                    let socket = SpeechSocket(URLRequest(url: try reading.signedURL(text: part)), timeout: 180)
+                    defer { socket.cancel() }
+                    try socket.resume()
                     try await withTaskCancellationHandler {
                         while true {
                             try Task.checkCancellation()
@@ -363,18 +363,18 @@ final class ReadingPlayback: ObservableObject {
                             }
                         }
                     } onCancel: {
-                        socket.cancel(with: .goingAway, reason: nil)
+                        socket.cancel()
                     }
                 case .doubao(let key):
                     try await synthesizeDoubao(part, key: key, session: session, segment: segment)
                 case .qwen(let request, let sound):
-                    let socket = session.webSocketTask(with: request)
-                    defer { socket.cancel(with: .normalClosure, reason: nil) }
-                    socket.resume()
+                    let socket = SpeechSocket(request, timeout: 180)
+                    defer { socket.cancel() }
+                    try socket.resume()
                     let sent = try await withTaskCancellationHandler {
                         try await synthesize(part, socket: socket, sound: sound, segment: segment)
                     } onCancel: {
-                        socket.cancel(with: .goingAway, reason: nil)
+                        socket.cancel()
                     }
                     if !sent { continue }
                 }
@@ -414,7 +414,7 @@ final class ReadingPlayback: ObservableObject {
         throw VoiceTextError.message("豆包朗读连接提前结束。")
     }
 
-    private func synthesize(_ text: String, socket: URLSessionWebSocketTask, sound: QwenSound, segment: SegmentProgress) async throws -> Bool {
+    private func synthesize(_ text: String, socket: SpeechSocket, sound: QwenSound, segment: SegmentProgress) async throws -> Bool {
         let id = UUID().uuidString
         try await socket.send(.string(QwenReading.start(taskID: id, sound: sound)))
         var sent = false

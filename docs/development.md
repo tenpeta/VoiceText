@@ -22,6 +22,19 @@ VoiceText 使用 Swift、InputMethodKit 和 AppKit 开发。
 
 可用 `swift Scripts/measure.swift` 分别在打开设置前、打开后和关闭后采样。打开时有两个进程，关闭后应只剩原来的输入法 PID。比较时使用同一列的 `phys_footprint`，不要将它与 `resident` 相加。
 
+### 语音连接内存回归
+
+在出现问题的 macOS 上，独立程序即使调用了 `cancel` 和 `invalidateAndCancel`，CFNetwork 仍会持有已结束的 WebSocket 任务。复用 URLSession 也未消除这种现象。语音识别和使用 WebSocket 的云朗读现在每条连接启动一个短时 `--speech-socket` 子进程，沿用系统代理、TLS 和禁止重定向的配置。请求头、音频和结果仅经继承的本地 socket 传递。连接结束或父进程退出后，子进程随通道关闭而退出。录音期间会多一个进程，比较常驻内存时请在结束后采样。
+
+以下测试只连接本机回显服务，不调用麦克风或云端 API。分别运行 500 次连接，比较同一轮内第 25、100、250、500 次的主进程内存趋势。回显服务独立运行，测试进程不包含输入法 UI、Rime 或音频引擎。新版还检查 ping、文本、二进制回显、取消等待中的接收和连接失败。两组耗时不能直接当作启动延迟。
+
+```sh
+mkdir -p build
+swiftc -O Sources/Core/SpeechSocket.swift Sources/Core/NetworkSession.swift Scripts/SocketSmoke.swift -o build/socket-smoke
+build/socket-smoke --baseline
+build/socket-smoke
+```
+
 ## 测试与发布
 
 ```sh

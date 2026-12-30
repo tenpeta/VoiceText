@@ -9,21 +9,14 @@ protocol DoubaoTransport: Sendable {
 }
 
 final class DoubaoWebSocket: DoubaoTransport, @unchecked Sendable {
-    private let session: URLSession
-    private let socket: URLSessionWebSocketTask
+    private let socket: SpeechSocket
     init(request: URLRequest) {
-        session = NetworkSession.make(resourceTimeout: 240)
-        socket = session.webSocketTask(with: request)
-        socket.maximumMessageSize = 8 * 1024 * 1024
+        socket = SpeechSocket(request)
     }
     func connect() async throws {
-        socket.resume()
+        try socket.resume()
         do {
-            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-                socket.sendPing { error in
-                    if let error { continuation.resume(throwing: error) } else { continuation.resume() }
-                }
-            }
+            try await socket.ping()
         } catch {
             throw Self.connectionFailure(error, response: socket.response)
         }
@@ -48,7 +41,7 @@ final class DoubaoWebSocket: DoubaoTransport, @unchecked Sendable {
         }
         return bytes
     }
-    func close() { socket.cancel(with: .normalClosure, reason: nil); session.invalidateAndCancel() }
+    func close() { socket.cancel() }
 }
 
 actor DoubaoSession {

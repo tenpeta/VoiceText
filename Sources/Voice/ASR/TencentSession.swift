@@ -2,8 +2,7 @@ import CryptoKit
 import Foundation
 
 actor TencentSession {
-    private let session: URLSession
-    private let socket: URLSessionWebSocketTask
+    private let socket: SpeechSocket
     private let model: String
     private var receiver: Task<String, Error>?
     private var failure: Error?
@@ -11,9 +10,7 @@ actor TencentSession {
 
     init(configuration: ServiceConfiguration, appID: String, secretID: String, secretKey: String, hotwords: [String] = []) throws {
         let url = try Self.signedURL(configuration: configuration, appID: appID, secretID: secretID, secretKey: secretKey, hotwords: hotwords)
-        let session = NetworkSession.make(resourceTimeout: 240)
-        self.session = session
-        socket = session.webSocketTask(with: url)
+        socket = SpeechSocket(URLRequest(url: url))
         model = configuration.model
     }
 
@@ -64,7 +61,7 @@ actor TencentSession {
 
     func start(preview: SpeechPreview? = nil) async throws {
         self.preview = preview
-        socket.resume()
+        try socket.resume()
         let timeout = watchdog(.seconds(10), message: "腾讯云连接超时，请检查网络和语音识别配置。")
         defer { timeout.cancel() }
         do { _ = try await receive() }
@@ -96,8 +93,7 @@ actor TencentSession {
     }
 
     func cancel() {
-        socket.cancel(with: .normalClosure, reason: nil)
-        session.invalidateAndCancel()
+        socket.cancel()
         receiver?.cancel()
         receiver = nil
     }

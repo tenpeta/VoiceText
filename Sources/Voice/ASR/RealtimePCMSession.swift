@@ -3,8 +3,7 @@ import Foundation
 actor RealtimePCMSession {
     private let service: Service
     private let model: String
-    private let session: URLSession
-    private let socket: URLSessionWebSocketTask
+    private let socket: SpeechSocket
     private var receiver: Task<String, Error>?
     private var failure: Error?
     private var finishing = false
@@ -13,16 +12,14 @@ actor RealtimePCMSession {
         self.service = service
         model = configuration.model
         let request = try service.request(configuration: configuration, key: key)
-        let session = NetworkSession.make(resourceTimeout: 240)
-        self.session = session
-        socket = session.webSocketTask(with: request)
+        socket = SpeechSocket(request)
     }
 
     private var preview: SpeechPreview?
 
     func start(hotwords: [String], testingConnection: Bool, preview: SpeechPreview? = nil) async throws {
         self.preview = preview
-        socket.resume()
+        try socket.resume()
         let timeout = watchdog(.seconds(10), message: "连接超时，请检查网络和语音识别配置。")
         defer { timeout.cancel() }
 
@@ -57,8 +54,7 @@ actor RealtimePCMSession {
     func cancel() {
         receiver?.cancel()
         receiver = nil
-        socket.cancel(with: .normalClosure, reason: nil)
-        session.invalidateAndCancel()
+        socket.cancel()
     }
 
     private func endStream() async throws -> String {

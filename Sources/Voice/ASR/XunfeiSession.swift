@@ -7,8 +7,7 @@ struct XunfeiCredentials: Codable {
 }
 
 actor XunfeiSession {
-    private let session: URLSession
-    private let socket: URLSessionWebSocketTask
+    private let socket: SpeechSocket
     private let appID: String
     private let model: String
     private let context: String?
@@ -24,9 +23,7 @@ actor XunfeiSession {
         guard !appID.isEmpty else { throw VoiceTextError.message("请填写科大讯飞 AppID。") }
         let url = try Self.signedURL(configuration: configuration, credentials: credentials)
         let context = hotwords.isEmpty ? nil : try SpeechHotwords.xunfeiContext(hotwords)
-        let session = NetworkSession.make(resourceTimeout: 120)
-        self.session = session
-        socket = session.webSocketTask(with: url)
+        socket = SpeechSocket(URLRequest(url: url), timeout: 120)
         self.appID = appID
         model = configuration.model
         self.context = context
@@ -60,7 +57,7 @@ actor XunfeiSession {
 
     func start(testingConnection: Bool, preview: SpeechPreview? = nil) async throws {
         self.preview = preview
-        socket.resume()
+        try socket.resume()
         if testingConnection {
             let timeout = watchdog(.seconds(10), message: "科大讯飞连接超时，请检查网络和语音识别配置。")
             defer { timeout.cancel() }
@@ -94,8 +91,7 @@ actor XunfeiSession {
     }
 
     func cancel() {
-        socket.cancel(with: .normalClosure, reason: nil)
-        session.invalidateAndCancel()
+        socket.cancel()
         receiver?.cancel()
         receiver = nil
     }
