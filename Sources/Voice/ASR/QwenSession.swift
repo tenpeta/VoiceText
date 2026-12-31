@@ -16,13 +16,14 @@ actor QwenSession {
 
     private var preview: SpeechPreview?
 
-    func start(polish: Bool, hotwords: [String], preview: SpeechPreview? = nil) async throws {
+    func start(polish: Bool, options: QwenPolishOptions, hotwords: [String], preview: SpeechPreview? = nil) async throws {
         self.preview = preview
         try socket.resume()
         let timeout = watchdog(.seconds(10), message: "百炼连接超时，请检查网络和语音识别配置。")
         defer { timeout.cancel() }
         do {
-            try await socket.send(.string(ASRRequests.qwenStart(taskID: taskID, model: model, polish: polish, hotwords: hotwords, preview: preview != nil)))
+            try await socket.send(.string(ASRRequests.qwenStart(taskID: taskID, model: model, polish: polish, options: options,
+                                                              hotwords: hotwords, preview: preview != nil)))
             guard try await receive().header.event == "task-started" else {
                 throw VoiceTextError.message("百炼未确认启动识别任务。")
             }

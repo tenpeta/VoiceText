@@ -1,7 +1,7 @@
 import Foundation
 
 enum QwenReading {
-    static let model = "qwen-audio-3.1-tts-flash"
+    static let model = "qwen-audio-4-tts"
     static let account = "tts.qwen"
     static let sampleRate = 24000
 
@@ -15,7 +15,7 @@ enum QwenReading {
             "format": "pcm", "sample_rate": sampleRate, "enable_ssml": false,
             "rate": sound.rate, "pitch": sound.pitch, "volume": sound.volume
         ]
-        if sound.voice.group == .multilingual && sound.dialect != .automatic {
+        if sound.dialect != .automatic {
             parameters["language_hints"] = [sound.dialect.rawValue]
         }
         if !sound.instruction.isEmpty { parameters["instruction"] = sound.instruction }

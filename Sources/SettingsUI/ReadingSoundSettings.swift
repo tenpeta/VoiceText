@@ -77,14 +77,16 @@ struct ReadingSoundSettings<Controls: View>: View {
                             }
                         }
                     } else {
-                        Picker("音色", selection: Binding(get: { sound.voice.id }, set: { sound.voiceID = $0 })) {
-                            ForEach(QwenVoice.Group.allCases, id: \.self) { group in
-                                Section(group.rawValue) {
-                                    ForEach(QwenVoice.all.filter { $0.group == group }) { voice in
-                                        Text("\(voice.name) · \(voice.detail)").tag(voice.id)
-                                    }
+                        LabeledContent("音色") {
+                            Menu {
+                                Picker("音色", selection: Binding(get: { sound.voice.id }, set: { sound.voiceID = $0 })) {
+                                    qwenVoiceItems
                                 }
+                                .pickerStyle(.inline)
+                            } label: {
+                                Text("\(sound.voice.name) · \(sound.voice.group.rawValue)")
                             }
+                            .fixedSize()
                         }
                     }
                     if isTencent { tencentControls } else { qwenControls }
@@ -101,6 +103,16 @@ struct ReadingSoundSettings<Controls: View>: View {
         .onChange(of: sampleText) { cancelPreview() }
         .onChange(of: showingProviderSheet) { cancelPreview() }
         .onDisappear { cancelPreview() }
+    }
+
+    private var qwenVoiceItems: some View {
+        ForEach(QwenVoice.Group.allCases, id: \.self) { group in
+            Section(group.rawValue) {
+                ForEach(QwenVoice.all.filter { $0.group == group }) { voice in
+                    Text("\(voice.name) · \(voice.detail)").tag(voice.id)
+                }
+            }
+        }
     }
 
     @ViewBuilder private var tencentControls: some View {
@@ -120,11 +132,9 @@ struct ReadingSoundSettings<Controls: View>: View {
     }
 
     @ViewBuilder private var qwenControls: some View {
-        if sound.voice.group == .multilingual {
-            Divider()
-            Picker("方言", selection: binding(\.dialect)) {
-                ForEach(QwenSound.Dialect.allCases, id: \.self) { Text($0.title).tag($0) }
-            }
+        Divider()
+        Picker("方言", selection: binding(\.dialect)) {
+            ForEach(QwenSound.Dialect.allCases, id: \.self) { Text($0.title).tag($0) }
         }
         slider("语速", value: binding(\.rate), range: 0.5...2, step: 0.05, format: "%.2f×")
         slider("音调", value: binding(\.pitch), range: 0.5...2, step: 0.05, format: "%.2f")

@@ -136,6 +136,11 @@ struct SettingsValue: Codable {
     var reading: ReadingSettings?
     var readSelection: Bool? = nil
     var qwenPolish: Bool? = nil
+    var qwenPolishOptions: QwenPolishOptions?
+    var polishOptions: QwenPolishOptions {
+        get { qwenPolishOptions ?? .init() }
+        set { qwenPolishOptions = newValue }
+    }
     var qwenWorkspaceID: String? = nil
     var tencentAppID: String? = nil
     var tencentSecretID: String? = nil

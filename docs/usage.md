@@ -11,13 +11,15 @@
 | 服务商 | 模型 | 配置 |
 | --- | --- | --- |
 | 火山引擎 | 豆包流式语音识别2.0 | 填写 API Key，使用小时版，按语音时长计费 |
-| 阿里云百炼 | `qwen-audio-3.1-asr-flash-message` | 华北2（北京）的业务空间 ID 和 API Key |
+| 阿里云百炼 | `qwen-audio-4-asr-streaming` | 华北2（北京）的业务空间 ID 和 API Key |
 | 腾讯云 | `Hy-ASR` | 开通语音识别服务，填写 AppID、SecretId 和 SecretKey |
 | 科大讯飞 | `Spark-ASR-2.0` | 开通语音听写大模型（中英）V2.0，填写 AppID、APISecret 和 APIKey |
 | 百度智能云 | `qianfan-asr-v1` | 开通千帆实时语音识别大模型，填写千帆 API Key |
 | Soniox | `stt-rt-v6` | 填写 Soniox API Key |
 
 在「设置 → 语音 → 热词」添加人名或专业术语，可提高识别准确率。支持的热词会随听写请求发送。腾讯混元会忽略含空格的词条，百度智能云暂不支持热词。
+
+千问开启「文本润色」后可选模型默认、等级 1～4 或自定义指令。自定义指令留空时使用内置的轻度整理指令。断句静音阈值固定为 1.2 秒。单独开启「文本整理」还会把整段识别结果发给配置的整理模型。
 
 讯飞的流式预览需要动态修正权限。如果能正常听写但看不到实时文字，请检查该权限和「流式预览」开关。
 
@@ -28,7 +30,7 @@
 | 服务商 | 需开通的服务 | 所需凭据 |
 | --- | --- | --- |
 | 火山引擎 | [豆包语音合成 3.0](https://docs.volcengine.com/docs/doubao-voice/seed-tts-3-0-http-streaming?lang=zh) | API Key |
-| 阿里云百炼 | `qwen-audio-3.1-tts-flash` | 北京地域业务空间 ID、API Key |
+| 阿里云百炼 | `qwen-audio-4-tts` | 北京地域业务空间 ID、API Key |
 | 腾讯云 | [实时语音合成](https://cloud.tencent.com/document/product/1073/92668) | AppID、SecretId、SecretKey |
 
 云端朗读会把选中文字发送给服务商。测试连接、试听和已提交的朗读内容都可能计费。

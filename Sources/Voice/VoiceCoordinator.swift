@@ -30,7 +30,8 @@ actor VoiceAudioSink {
         case .qwen:
             let session = try QwenSession(configuration: configuration, key: key)
             qwen = session
-            try await session.start(polish: settings.qwenPolish ?? false, hotwords: hotwords, preview: preview)
+            try await session.start(polish: settings.qwenPolish ?? false, options: settings.polishOptions,
+                                    hotwords: hotwords, preview: preview)
         case .tencent:
             let session = try TencentSession(configuration: configuration, appID: settings.tencentAppID ?? "",
                                              secretID: settings.tencentSecretID ?? "", secretKey: key, hotwords: hotwords)

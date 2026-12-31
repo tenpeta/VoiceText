@@ -123,11 +123,11 @@ final class VoiceTextCoreTests: XCTestCase {
         XCTAssertTrue(QwenReading.ready(paused: false, queuedFrames: 4 * QwenReading.sampleRate))
     }
 
-    func testReadingUsesFlashPCMAndSplitsAtSentences() throws {
+    func testReadingUsesQwen4PCMAndSplitsAtSentences() throws {
         let json = try QwenReading.start(taskID: "read")
         let object = try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any]
         let payload = try XCTUnwrap(object?["payload"] as? [String: Any])
-        XCTAssertEqual(payload["model"] as? String, "qwen-audio-3.1-tts-flash")
+        XCTAssertEqual(payload["model"] as? String, "qwen-audio-4-tts")
         let parameters = try XCTUnwrap(payload["parameters"] as? [String: Any])
         XCTAssertEqual(parameters["format"] as? String, "pcm")
         XCTAssertEqual(parameters["sample_rate"] as? Int, QwenReading.sampleRate)
@@ -144,22 +144,25 @@ final class VoiceTextCoreTests: XCTestCase {
         XCTAssertEqual(long.next()?.count, 120)
     }
 
-    func testFlashVoiceOptionsAndLanguageHints() throws {
+    func testQwen4VoiceOptionsAndLanguageHints() throws {
         func parameters(_ sound: QwenSound) throws -> [String: Any] {
             let data = Data(try QwenReading.start(taskID: "test", sound: sound).utf8)
             let json = try JSONSerialization.jsonObject(with: data) as? [String: Any]
             let payload = try XCTUnwrap(json?["payload"] as? [String: Any])
             return try XCTUnwrap(payload["parameters"] as? [String: Any])
         }
-        XCTAssertEqual(Set(QwenVoice.all.map(\.id)).count, 46)
+        XCTAssertEqual(Set(QwenVoice.all.map(\.id)).count, 33)
         var sound = QwenSound()
         let defaults = try parameters(sound)
-        XCTAssertEqual(defaults["voice"] as? String, "longanhuan_v3.1")
+        XCTAssertEqual(defaults["voice"] as? String, "longanhuan_v4")
         XCTAssertNil(defaults["instruction"])
         XCTAssertNil(defaults["language_hints"])
+        XCTAssertEqual(try JSONDecoder().decode(QwenSound.Dialect.self, from: Data(#""zh-nb""#.utf8)), .automatic)
         sound.dialect = .cantonese
         XCTAssertEqual(try parameters(sound)["language_hints"] as? [String], ["zh-yue"])
         sound.voiceID = "loongbella_v3.1"
+        XCTAssertEqual(sound.voice.id, "longanhuan_v4")
+        sound.voiceID = "xunanchuan_v3.1"
         sound.rate = 1.15
         sound.pitch = 0.9
         sound.volume = 65
@@ -167,8 +170,8 @@ final class VoiceTextCoreTests: XCTestCase {
         sound.customInstruction = "  语气轻松  "
         let saved = try JSONDecoder().decode(QwenSound.self, from: JSONEncoder().encode(sound))
         let values = try parameters(saved)
-        XCTAssertEqual(values["voice"] as? String, "loongbella_v3.1")
-        XCTAssertNil(values["language_hints"])
+        XCTAssertEqual(values["voice"] as? String, "xunanchuan_v4")
+        XCTAssertEqual(values["language_hints"] as? [String], ["zh-yue"])
         XCTAssertEqual(values["rate"] as? Double, 1.15)
         XCTAssertEqual(values["pitch"] as? Double, 0.9)
         XCTAssertEqual(values["volume"] as? Int, 65)
@@ -449,6 +452,22 @@ final class VoiceTextCoreTests: XCTestCase {
         }
     }
 
+    func testQwenPolishModes() throws {
+        for mode in QwenPolishOptions.Mode.allCases {
+            for enabled in [false, true] {
+                let options = QwenPolishOptions(mode: mode, prompt: "  保留原话  ")
+                let body = try ASRRequests.qwenStart(taskID: "test", model: ASRProvider.qwen.defaultModel,
+                                                     polish: enabled, options: options, hotwords: [])
+                let json = try JSONSerialization.jsonObject(with: Data(body.utf8)) as? [String: Any]
+                let payload = json?["payload"] as? [String: Any]
+                let params = try XCTUnwrap(payload?["parameters"] as? [String: Any])
+                XCTAssertEqual(params["max_sentence_silence"] as? Int, 1200)
+                XCTAssertEqual(params["smooth_level"] as? Int, enabled && mode.rawValue > 0 ? mode.rawValue : nil)
+                XCTAssertEqual(params["smooth_prompt"] as? String, enabled && mode == .custom ? "保留原话" : nil)
+            }
+        }
+    }
+
     func testPreviewRequestFlags() throws {
         let frame = try XunfeiSession.audioFrame(Data(), status: 0, sequence: 1, appID: "app",
                                                  model: ASRProvider.xunfei.defaultModel, context: nil, preview: true)
@@ -490,7 +509,7 @@ final class VoiceTextCoreTests: XCTestCase {
             XCTAssertEqual(json["header"] as? [String: String],
                            ["action": "run-task", "task_id": "example", "streaming": "duplex"])
             let payload = try XCTUnwrap(json["payload"] as? [String: Any])
-            XCTAssertEqual(payload["model"] as? String, "qwen-audio-3.1-asr-flash-message")
+            XCTAssertEqual(payload["model"] as? String, "qwen-audio-4-asr-streaming")
             let parameters = try XCTUnwrap(payload["parameters"] as? [String: Any])
             XCTAssertEqual(parameters["format"] as? String, "pcm")
             XCTAssertEqual(parameters["sample_rate"] as? Int, 16000)

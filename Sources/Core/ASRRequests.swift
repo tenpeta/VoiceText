@@ -61,12 +61,33 @@ struct SpeechHotwords {
     }
 }
 
+struct QwenPolishOptions: Codable {
+    enum Mode: Int, Codable, CaseIterable {
+        case standard = 0, level1 = 1, level2 = 2, level3 = 3, level4 = 4, custom = -1
+    }
+
+    static let defaultPrompt = "尽量逐字保留原话、语序和语气，只去掉明显的口吃和无意重复，按语义添加标点，不因短暂停顿强行断句，不改写、不概括、不补充内容。"
+    var mode = Mode.standard
+    var prompt = defaultPrompt
+}
+
 enum ASRRequests {
-    static func qwenStart(taskID: String, model: String, polish: Bool, hotwords: [String], preview: Bool = true) throws -> String {
+    static func qwenStart(taskID: String, model: String, polish: Bool, options: QwenPolishOptions = .init(),
+                          hotwords: [String], preview: Bool = true) throws -> String {
         var parameters: [String: Any] = [
             "format": "pcm", "sample_rate": 16000, "intermediate_result_enabled": preview,
-            "disfluency_removal_enabled": polish
+            "max_sentence_silence": 1200, "disfluency_removal_enabled": polish
         ]
+        if polish {
+            switch options.mode {
+            case .standard: break
+            case .custom:
+                let prompt = options.prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+                parameters["smooth_prompt"] = prompt.isEmpty ? QwenPolishOptions.defaultPrompt : prompt
+            case .level1, .level2, .level3, .level4:
+                parameters["smooth_level"] = options.mode.rawValue
+            }
+        }
         if !hotwords.isEmpty {
             parameters["vocabulary"] = Dictionary(hotwords.map { ($0, 4) }, uniquingKeysWith: { first, _ in first })
         }

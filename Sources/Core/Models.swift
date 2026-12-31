@@ -27,7 +27,7 @@ enum ASRProvider: String, Codable, CaseIterable, Identifiable, Sendable {
     var defaultModel: String {
         switch self {
         case .doubao: return "volc.seedasr.sauc.duration"
-        case .qwen: return "qwen-audio-3.1-asr-flash-message"
+        case .qwen: return "qwen-audio-4-asr-streaming"
         case .tencent: return "Hy-ASR"
         case .xunfei: return "spark_asr_v2"
         case .baidu: return "qianfan-asr-v1"
@@ -37,7 +37,7 @@ enum ASRProvider: String, Codable, CaseIterable, Identifiable, Sendable {
     var modelTitle: String {
         switch self {
         case .doubao: return "豆包流式语音识别 2.0"
-        case .qwen: return "千问流式语音识别 3.1 Flash Message"
+        case .qwen: return "千问流式语音识别 4 Streaming"
         case .tencent: return "混元语音识别 3.0"
         case .xunfei: return "语音听写大模型 V2.0"
         case .baidu: return "千帆实时语音识别大模型"

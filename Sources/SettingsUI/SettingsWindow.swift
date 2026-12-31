@@ -981,6 +981,7 @@ private struct VoiceSettings: View {
                 if provider == .qwen {
                     Toggle("文本润色", isOn: Binding(get: { settings.value.qwenPolish ?? false },
                                                    set: { settings.value.qwenPolish = $0 }))
+                    if settings.value.qwenPolish == true { qwenPolishControls }
                 } else if provider == .doubao {
                     Toggle("语义顺滑", isOn: Binding(get: { settings.value.doubaoPolish ?? false },
                                                    set: { settings.value.doubaoPolish = $0 }))
@@ -1018,6 +1019,28 @@ private struct VoiceSettings: View {
         }
     }
 
+    private var qwenPolishControls: some View {
+        Group {
+            Picker("润色方式", selection: $settings.value.polishOptions.mode) {
+                ForEach(QwenPolishOptions.Mode.allCases, id: \.self) { mode in
+                    switch mode {
+                    case .standard: Text("模型默认").tag(mode)
+                    case .custom: Text("自定义指令").tag(mode)
+                    default: Text("等级 \(mode.rawValue)").tag(mode)
+                    }
+                }
+            }
+            if settings.value.polishOptions.mode == .custom {
+                TextField("留空使用默认指令", text: $settings.value.polishOptions.prompt, axis: .vertical)
+                    .lineLimit(3...6)
+                    .textFieldStyle(.roundedBorder)
+                Button("恢复默认指令") {
+                    settings.value.polishOptions.prompt = QwenPolishOptions.defaultPrompt
+                }
+            }
+        }
+    }
+
     private var providerConfiguration: SettingsValue {
         var configuration = settings.value
         if let provider = inspectedProvider?.provider { configuration.provider = provider }
@@ -1030,7 +1053,8 @@ private struct VoiceSettings: View {
         let value = providerConfiguration
         switch value.provider {
         case .doubao: return [value.asrAccount, String(value.doubaoPolish ?? false), asrKey]
-        case .qwen: return [value.asrAccount, value.qwenWorkspaceID ?? "", String(value.qwenPolish ?? false), asrKey]
+        case .qwen: return [value.asrAccount, value.qwenWorkspaceID ?? "", String(value.qwenPolish ?? false),
+                            String(value.polishOptions.mode.rawValue), value.polishOptions.prompt, asrKey]
         case .tencent: return [value.asrAccount, value.tencentAppID ?? "", value.tencentSecretID ?? "", asrKey]
         case .xunfei: return [value.asrAccount, value.xunfeiAppID ?? "", xunfeiAPIKey, asrKey]
         case .baidu, .soniox: return [value.asrAccount, asrKey]
@@ -1117,7 +1141,7 @@ private enum ProviderChoice: Hashable {
     var readingModelTitle: String {
         switch self {
         case .system: "系统语音合成"
-        case .cloud(.qwen): "千问语音合成 3.1 Flash"
+        case .cloud(.qwen): "千问语音合成 4 TTS"
         case .cloud(.tencent): "超自然大模型 2.0"
         case .cloud(.doubao): "豆包语音合成 3.0"
         case .cloud(let provider): provider.modelTitle
