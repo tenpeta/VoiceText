@@ -245,12 +245,13 @@ final class ReadingPlayback: ObservableObject {
 
     func togglePause() {
         paused.toggle()
-        if paused {
+        if let speech {
+            if paused { speech.pauseSpeaking(at: .immediate) }
+            else { speech.continueSpeaking() }
+        } else if paused {
             if player.isPlaying { player.pause() }
-            speech?.pauseSpeaking(at: .immediate)
-        } else {
-            if queuedFrames > 0 { player.play() }
-            speech?.continueSpeaking()
+        } else if queuedFrames > 0 {
+            player.play()
         }
     }
 
@@ -275,13 +276,13 @@ final class ReadingPlayback: ObservableObject {
         }
     }
 
-    private let engine = AVAudioEngine()
-    private let player = AVAudioPlayerNode()
-    private let format = AVAudioFormat(standardFormatWithSampleRate: Double(QwenReading.sampleRate), channels: 1)!
+    private lazy var engine = AVAudioEngine()
+    private lazy var player = AVAudioPlayerNode()
+    private lazy var format = AVAudioFormat(standardFormatWithSampleRate: Double(QwenReading.sampleRate), channels: 1)!
     private var queuedFrames = 0
 
     func stop() {
-        speech?.stopSpeaking(at: .immediate)
+        if let speech { speech.stopSpeaking(at: .immediate); return }
         if player.engine != nil { player.stop() }
         engine.stop()
     }
@@ -314,9 +315,9 @@ final class ReadingPlayback: ObservableObject {
         engine.attach(player)
         engine.connect(player, to: engine.mainMixerNode, format: format)
         try engine.start()
-        let session = NetworkSession.make(resourceTimeout: 180)
+        var session: URLSession?
         defer {
-            session.invalidateAndCancel()
+            session?.invalidateAndCancel()
             stop()
         }
         var parts = ReadingSegments(text)
@@ -350,7 +351,9 @@ final class ReadingPlayback: ObservableObject {
                         socket.cancel()
                     }
                 case .doubao(let key):
-                    try await synthesizeDoubao(part, key: key, session: session, segment: segment)
+                    let http = session ?? NetworkSession.make(resourceTimeout: 180)
+                    session = http
+                    try await synthesizeDoubao(part, key: key, session: http, segment: segment)
                 case .qwen(let request, let sound):
                     let socket = SpeechSocket(request, timeout: 180)
                     defer { socket.cancel() }

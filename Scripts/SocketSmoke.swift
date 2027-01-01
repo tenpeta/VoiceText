@@ -6,14 +6,16 @@ import Network
 enum SocketSmoke {
     static func main() async throws {
         if CommandLine.arguments.contains("--speech-socket") { SpeechSocket.runWorker(); return }
-        alarm(60)
+        let extended = CommandLine.arguments.contains("--extended")
+        let timeout = extended ? 240 : 60
+        alarm(UInt32(timeout))
         if CommandLine.arguments.contains("--echo") {
-            try await serve()
+            try await serve(timeout: timeout)
             return
         }
         let server = Process()
         server.executableURL = Bundle.main.executableURL
-        server.arguments = ["--echo"]
+        server.arguments = extended ? ["--echo", "--extended"] : ["--echo"]
         let pipe = Pipe()
         server.standardOutput = pipe
         try server.run()
@@ -23,7 +25,7 @@ enum SocketSmoke {
         let url = URL(string: "ws://127.0.0.1:\(port)/")!
         let baseline = CommandLine.arguments.contains("--baseline")
         let start = Date()
-        for i in 1...500 {
+        for i in 1...(extended ? 3000 : 500) {
             let payload = Data(repeating: UInt8(truncatingIfNeeded: i), count: 3200)
             if baseline {
                 let session = NetworkSession.make(resourceTimeout: 240)
@@ -50,7 +52,7 @@ enum SocketSmoke {
                 do { _ = try await blocked.value; fatalError("Expected cancellation") }
                 catch is CancellationError {}
             }
-            if [1, 25, 50, 100, 250, 500].contains(i) {
+            if [1, 25, 50, 100, 250, 500].contains(i) || i.isMultiple(of: 500) {
                 try await Task.sleep(for: .milliseconds(150))
                 var usage = rusage_info_v4()
                 let status = withUnsafeMutablePointer(to: &usage) { pointer in
@@ -74,7 +76,7 @@ enum SocketSmoke {
         }
     }
 
-    static func serve() async throws {
+    static func serve(timeout: Int) async throws {
         let options = NWProtocolWebSocket.Options()
         options.autoReplyPing = true
         let parameters = NWParameters.tcp
@@ -90,7 +92,7 @@ enum SocketSmoke {
         while (listener.port?.rawValue ?? 0) == 0 { try await Task.sleep(for: .milliseconds(10)) }
         print(listener.port!.rawValue, terminator: "")
         fflush(stdout)
-        try await Task.sleep(for: .seconds(60))
+        try await Task.sleep(for: .seconds(timeout))
     }
 
     static func echo(_ connection: NWConnection) {

@@ -200,8 +200,11 @@ final class VoiceCoordinator: ObservableObject {
                 }
                 self.pump = pump
                 let result = try await pump.value
+                // The final transcript no longer needs a live recognition worker.
+                await sink.cancel()
                 try Task.checkCancellation()
                 guard generation == id else { throw CancellationError() }
+                self.sink = nil; self.pump = nil; self.capture = nil
                 lastText = result.text
                 var warning: String?
                 var recordID: String?
@@ -245,9 +248,7 @@ final class VoiceCoordinator: ObservableObject {
                 guard generation == id else { throw CancellationError() }
                 needsCopy = !submitted && !lastText.isEmpty
                 NotificationCenter.default.post(name: .voiceTextHistoryChanged, object: nil)
-                await sink.cancel()
-                guard generation == id else { return }
-                self.capture = nil; self.sink = nil; self.pump = nil; self.task = nil; self.generation = nil
+                self.task = nil; self.generation = nil
                 savingTestResult = false
                 update(.idle, warning ?? "录音已结束", showInSettings: warning != nil)
             } catch {

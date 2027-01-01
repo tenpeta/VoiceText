@@ -33,7 +33,24 @@ mkdir -p build
 swiftc -O Sources/Core/SpeechSocket.swift Sources/Core/NetworkSession.swift Scripts/SocketSmoke.swift -o build/socket-smoke
 build/socket-smoke --baseline
 build/socket-smoke
+build/socket-smoke --extended
 ```
+
+`--extended` 将当前实现的本地回显测试延长到 3000 次。重点比较预热后每 500 次连接结束时的占用。上面的 `--baseline` 直接在主进程中连接，不能代替旧版子进程的对照。
+
+本机在相同回显负载下测得以下主进程 `phys_footprint`（MiB）。每行都是独立启动的一轮。
+
+| 启动方式 | 500 次 | 1000 次 | 1500 次 | 2000 次 | 2500 次 | 3000 次 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Foundation Process（旧版） | 3.72 | 3.94 | 4.09 | 4.23 | 4.41 | 4.48 |
+| Foundation Process（复测） | 3.70 | 3.91 | 4.05 | 4.19 | 4.34 | 4.50 |
+| posix_spawn + waitpid | 3.36 | 3.45 | 3.48 | 3.55 | 3.55 | 3.55 |
+
+两种方式都为每条连接启动短时子进程。新版只将本地通道映射到子进程标准输入，由后台读线程在通道关闭后回收子进程。数据表明启动和回收方式影响了连接层的长期占用，无法据此判断具体的 Foundation 对象是否泄漏。
+
+语音输入取得最终结果后即关闭识别连接，后续润色不再占用该子进程。系统朗读只使用系统合成器，云朗读按供应商创建所需的连接。两项功能关闭时都不应因后台待机启动语音子进程。
+
+整体验收时固定输入法主进程 PID，先预热，再分组重复普通输入、录音、朗读、暂停与取消。每组结束后等子进程退出并静置相同时间再运行 `swift Scripts/measure.swift`。同时核对录音首字、实时预览、朗读首音、暂停恢复和设置开关。若实际使用继续增长，按组对比 Instruments 的存活分配和 VM 区域。
 
 ## 测试与发布
 

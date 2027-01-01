@@ -73,25 +73,47 @@ final class SpeechSocket: @unchecked Sendable {
                      timeout: request.timeoutInterval, resourceTimeout: timeout)
     }
 
+    // Repeated Foundation Process launches grew the input method's footprint
+    // even after the workers exited. Spawn directly and reap on the reader queue.
+    private static func launchWorker(input: Int32) throws -> pid_t {
+        func check(_ status: Int32) throws {
+            if status != 0 { throw POSIXError(POSIXErrorCode(rawValue: status) ?? .EIO) }
+        }
+        var actions: posix_spawn_file_actions_t?
+        try check(posix_spawn_file_actions_init(&actions))
+        defer { posix_spawn_file_actions_destroy(&actions) }
+        var attributes: posix_spawnattr_t?
+        try check(posix_spawnattr_init(&attributes))
+        defer { posix_spawnattr_destroy(&attributes) }
+        try check(posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_CLOEXEC_DEFAULT)))
+        try check(posix_spawn_file_actions_adddup2(&actions, input, STDIN_FILENO))
+        guard let path = Bundle.main.executablePath else { throw URLError(.fileDoesNotExist) }
+        let args = [strdup(path), strdup("--speech-socket"), nil]
+        defer { args.forEach { free($0) } }
+        guard args[0] != nil, args[1] != nil else { throw POSIXError(.ENOMEM) }
+        var pid: pid_t = 0
+        try check(posix_spawn(&pid, path, &actions, &attributes, args, environ))
+        return pid
+    }
+
     func resume() throws {
         var pair: [Int32] = [-1, -1]
         guard socketpair(AF_UNIX, SOCK_STREAM, 0, &pair) == 0 else { throw URLError(.cannotConnectToHost) }
         let local = Channel(FileHandle(fileDescriptor: pair[0], closeOnDealloc: true))
         let child = FileHandle(fileDescriptor: pair[1], closeOnDealloc: true)
         defer { try? child.close() }
-        let process = Process()
-        process.executableURL = Bundle.main.executableURL
-        process.arguments = ["--speech-socket"]
-        process.standardInput = child
-        try process.run()
-        try local.write(Packet(id: 0, frame: .open(info)))
+        let pid = try Self.launchWorker(input: child.fileDescriptor)
         queue.sync { channel = local }
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             while let packet = try? local.read() {
                 self?.queue.async { [weak self] in self?.complete(packet) }
             }
             self?.queue.async { [weak self] in self?.stop(URLError(.networkConnectionLost)) }
+            local.stop()
+            while waitpid(pid, nil, 0) < 0 && errno == EINTR {}
         }
+        do { try local.write(Packet(id: 0, frame: .open(info))) }
+        catch { local.stop(); throw error }
     }
 
     private func complete(_ packet: Packet) {
